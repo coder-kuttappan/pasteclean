@@ -803,7 +803,9 @@ function dismissSuggestion() {
 // messages have no classes, only its link attribute or default inline font.
 const GMAIL_HTML = /class="?[^">]*gmail_|data-smartmail|googlequote|data-saferedirecturl|data-hovercard-id|class="?[^">]*\ba3s\b|color: ?rgb\(34, ?34, ?34\);[^">]*font-family: ?Arial, ?Helvetica, ?sans-serif; ?font-size: ?small/i;
 const MSO_HTML = /class="?[^">]*Mso|<o:p>|xmlns:o="urn:schemas-microsoft-com/i;
-const EXCEL_HTML = /xmlns:x="urn:schemas-microsoft-com:office:excel"|ProgId.*Excel/i;
+// Outlook's own HTML also declares the Excel namespace, so an Outlook or Word
+// message (MsoNormal paragraphs) only counts as Excel when it says so outright
+const EXCEL_HTML = /ProgId.*Excel|^(?![\s\S]*class="?(?:MsoNormal|WordSection))[\s\S]*xmlns:x="urn:schemas-microsoft-com:office:excel"/i;
 
 // "[10:32, 22/12/2026] Asha: ", "[22/12/26, 10:32:15 AM] Asha: " or the chat
 // export form "22/12/26, 10:32 - Asha: "
@@ -1016,12 +1018,14 @@ function cleanEmailHtml(html) {
         }
     });
 
-    // Remove truly empty elements (no text, images or dividers)
-    doc.querySelectorAll('span, div, p, td, tr, table').forEach(el => {
+    // Remove truly empty elements (no text, images or dividers). Not table
+    // cells: only data tables are left, and an empty cell holds its column.
+    doc.querySelectorAll('span, div, p, tr, table').forEach(el => {
         if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.remove();
         }
     });
+    doc.querySelectorAll('table').forEach(prepareDataTable);
 
     return doc.body.innerHTML;
 }
@@ -1084,21 +1088,90 @@ function unwrapLayoutTables(doc) {
 function isDataTable(table) {
     // Has th elements = almost certainly a data table
     if (table.querySelector('th')) return true;
+    if (table.querySelector('table')) return false; // tables inside tables are layout
 
     const rows = table.querySelectorAll(':scope > tbody > tr, :scope > tr');
     if (rows.length < 2) return false;
+    const grid = tableGrid(table);
+    const widths = grid.map(r => r.length);
+    const maxCols = Math.max(...widths);
+    if (maxCols < 2) return false;
 
-    const colCounts = Array.from(rows).map(
-        tr => tr.querySelectorAll(':scope > td, :scope > th').length
-    );
-    const maxCols = Math.max(...colCounts);
+    // Layout signs: fewer than two columns that hold text (spacer columns,
+    // or cells spanning the whole width), or a cell holding a whole message
+    const textCols = new Set();
+    grid.forEach(row => row.forEach((cell, c) => { if (cell?.textContent.trim()) textCols.add(c); }));
+    if (textCols.size < 2) return false;
+    const cells = [...table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td')];
+    if (cells.some(c => c.textContent.trim().split(/\s+/).length > 60)) return false;
 
-    // 1-2 column tables are almost always layout in email HTML.
-    // Only consider 3+ column tables with consistent structure as data.
+    // A drawn grid is a data table, even with two columns (Name | Priya):
+    // Outlook and Word tables have border="1" or side borders on their cells.
+    const style = c => c.getAttribute('style') || '';
+    const sideBorder = c => /border(-left|-right)?\s*:[^;]*\bsolid\b/i.test(style(c));
+    const noBorder = c => /border(-left)?\s*:\s*none/i.test(style(c)) && /border(-right)?\s*:\s*none/i.test(style(c));
+    const drawn = (parseInt(table.getAttribute('border') || '0', 10) > 0 && !cells.every(noBorder))
+        || cells.filter(sideBorder).length * 2 >= cells.length;
+    if (drawn) return true;
+
+    // Otherwise 1-2 column tables are almost always layout in email HTML.
+    // Only consider 3+ column tables with consistent structure as data,
+    // counting merged cells as the columns they cover.
     if (maxCols < 3) return false;
+    return widths.every(w => w === widths[0]) && rows.length >= 3;
+}
 
-    const allSame = colCounts.every(c => c === colCounts[0]);
-    return allSame && rows.length >= 3;
+// Each row's cells as they sit on the grid, with merged cells (colspan,
+// rowspan) counted once per column and row they cover
+function tableGrid(table) {
+    const grid = [];
+    const rows = table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr');
+    rows.forEach((tr, r) => {
+        grid[r] ??= [];
+        let c = 0;
+        for (const cell of tr.querySelectorAll(':scope > td, :scope > th')) {
+            while (grid[r][c] !== undefined) c++;
+            const across = Math.min(parseInt(cell.getAttribute('colspan') || '1', 10) || 1, 50);
+            const down = Math.min(parseInt(cell.getAttribute('rowspan') || '1', 10) || 1, rows.length - r);
+            for (let dr = 0; dr < down; dr++) {
+                grid[r + dr] ??= [];
+                for (let dc = 0; dc < across; dc++) grid[r + dr][c + dc] = dr || dc ? null : cell;
+            }
+            c += across;
+        }
+    });
+    return grid.map(row => Array.from(row, x => x ?? null));
+}
+
+// Markdown tables have no merged cells or paragraphs, and need a header row:
+// give each covered position its own empty cell, so values stay in their
+// column, flatten cell content to one line, and make the first row the header
+function prepareDataTable(table) {
+    const doc = table.ownerDocument;
+    const grid = tableGrid(table);
+    const width = Math.max(0, ...grid.map(r => r.length));
+    const rows = [...table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr')];
+    rows.forEach((tr, r) => {
+        const row = grid[r] || [];
+        while (row.length < width) row.push(null);
+        const cells = row.map(cell => cell || doc.createElement('td'));
+        cells.forEach(cell => {
+            cell.removeAttribute('colspan');
+            cell.removeAttribute('rowspan');
+            cell.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+            cell.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6').forEach(block => block.append(' '));
+            cell.querySelectorAll('p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote').forEach(block => block.replaceWith(...block.childNodes));
+        });
+        tr.replaceChildren(...cells);
+    });
+    const first = rows[0];
+    if (first && ![...first.children].every(c => c.nodeName === 'TH')) {
+        first.replaceChildren(...[...first.children].map(td => {
+            const th = doc.createElement('th');
+            th.append(...td.childNodes);
+            return th;
+        }));
+    }
 }
 
 function normalizeMSO(html, source) {
@@ -1625,14 +1698,12 @@ function normalizeExcel(html, plain) {
 }
 
 function tableElementToMarkdown(table) {
-    const rows = [];
-    table.querySelectorAll('tr').forEach(tr => {
-        const cells = [];
-        tr.querySelectorAll('td, th').forEach(cell => {
-            cells.push(cell.textContent.trim().replace(/\|/g, '\\|'));
-        });
-        rows.push(cells);
-    });
+    // Merged cells leave an empty cell for each position they cover, so a
+    // Total spanning two columns doesn't pull its number into the wrong one
+    const rows = tableGrid(table).map(row => row.map(cell =>
+        cell ? cell.textContent.trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|') : ''));
+    const width = Math.max(0, ...rows.map(r => r.length));
+    rows.forEach(r => { while (r.length < width) r.push(''); });
     return buildMarkdownTable(rows);
 }
 
