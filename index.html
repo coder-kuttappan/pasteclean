@@ -275,7 +275,7 @@
                             <option value="14pt">14pt</option>
                         </select></label>
                 </div>
-                <label id="opt-signature" class="hidden"><input type="checkbox" id="keep-signature" onchange="runPipeline()"> Keep signature</label>
+                <label id="opt-signature" class="hidden"><input type="checkbox" id="remove-signature" onchange="runPipeline()"> Remove signature</label>
                 <label id="opt-names" class="hidden"><input type="checkbox" id="keep-names" onchange="whatsAppNames = this.checked; runPipeline()"> Names</label>
                 <label id="opt-times" class="hidden"><input type="checkbox" id="keep-times" onchange="runPipeline()"> Times</label>
             </div>
@@ -1188,7 +1188,8 @@ function normalizeGmail(html) {
     let doc = new DOMParser().parseFromString(html, 'text/html');
 
     // Gmail-specific cleanup
-    if (!document.getElementById('keep-signature').checked) {
+    // Only on request: people sometimes type their message inside the signature block
+    if (document.getElementById('remove-signature').checked) {
         doc.querySelectorAll('[class*="gmail_signature"], [data-smartmail="gmail_signature"]').forEach(el => el.remove());
     }
 
@@ -1738,6 +1739,19 @@ function htmlToMarkdown(html) {
 
     td.remove(['script', 'style']);
 
+    // Turndown's own rule keeps only the pre's first <code>, so code split into
+    // pieces (syntax colours, or code and spans mixed) lost everything after it
+    td.addRule('wholePre', {
+        filter: node => node.nodeName === 'PRE' && node.querySelector('code')
+            && !(node.childNodes.length === 1 && node.firstChild.nodeName === 'CODE'),
+        replacement: (content, node) => {
+            const code = node.textContent.replace(/\n$/, '');
+            const longest = Math.max(2, ...(code.match(/^`+/gm) || []).map(f => f.length));
+            const fence = '`'.repeat(longest + 1);
+            return `\n\n${fence}\n${code}\n${fence}\n\n`;
+        },
+    });
+
     return td.turndown(html);
 }
 
@@ -1776,6 +1790,12 @@ function sanitizeHtml(html) {
     });
     return doc.body.innerHTML;
 }
+
+// Text like "<your name>" or "List<String>" comes through Markdown unescaped,
+// and marked would pass it on as an HTML tag, so the words vanished. Nothing
+// PasteClean makes is raw HTML, so show any as text.
+const escapeHtml = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+marked.use({ renderer: { html: ({ text, block }) => block ? `<p>${escapeHtml(text.trim())}</p>\n` : escapeHtml(text) } });
 
 function formatGmail(md) {
     let html = marked.parse(md, { breaks: false, gfm: true });

@@ -57,8 +57,7 @@ export const CASES = [
     { name: 'Outlook right-to-left text', html: mso(P('Translation below:') + `<p class=MsoNormal dir=RTL style='text-align:right;direction:rtl'><span lang=AR-SA>مرحبا، الاجتماع غدا في الساعة العاشرة.</span></p><p class=MsoNormal dir=RTL style='text-align:right;direction:rtl'><span lang=HE>שלום, הפגישה מחר בעשר.</span></p>` + P('Thanks')),
         expect: { inOrder: ['Translation below', 'مرحبا، الاجتماع غدا في الساعة العاشرة.', 'שלום, הפגישה מחר בעשר.', 'Thanks'] } },
     { name: 'Outlook code with syntax colours in a pre block', html: mso(P('Try this:') + '<pre><code>Traceback (most recent </code><span style="color:#0000FF">call</span><code> last):</code>\n<code>  File "report.py", line 3</code></pre>' + P('Thanks')),
-        expect: { inOrder: ['Try this:', 'Traceback (most recent call last):', 'File "report.py", line 3', 'Thanks'] },
-        todo: 'report #2: only the first piece is kept' },
+        expect: { inOrder: ['Try this:', 'Traceback (most recent call last):', 'File "report.py", line 3', 'Thanks'] }, },
 
     // ---- Outlook on the web and new Outlook ----
     { name: 'Outlook on the web reply with a nested list', html: owa('Hi Tom,') + owa('Confirmed for <b>Thursday</b>. Agenda:') + `<ul style="margin-top:0;margin-bottom:0"><li><div role="presentation" class="elementToProof">Budget</div></li><li><div role="presentation" class="elementToProof">Hiring<ul><li><div class="elementToProof">Two engineers</div></li></ul></div></li></ul>` + owa('Neha') +
@@ -76,13 +75,11 @@ export const CASES = [
         expect: { inOrder: ['Links for the trip', 'Train booking', 'Hotel', 'Check-in 2pm', 'Breakfast included'], depth: 2, absent: ['!beach'] },
         todo: 'report #13: WhatsApp shows the image as "!name (link)"' },
     { name: 'Gmail signature block holding body text', html: '<div dir="ltr"><div>Hi team,</div><div>Thanks for the notes from Monday. I went through all of them and agree with most of the plan.</div><div><div class="gmail_signature" data-smartmail="gmail_signature"><div>One change: please move the launch to the second week of April.</div><div>Asha</div></div></div></div>',
-        expect: { inOrder: ['Hi team,', 'agree with most of the plan', 'please move the launch to the second week of April'] },
-        todo: 'report #3: the sentence is deleted with the signature' },
-    { name: 'Gmail signature stays out', html: '<div dir="ltr"><div>Hi team,</div><div>The draft is attached.</div><div><br></div>-- <br><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Arjun Pillai<br>Trivandrum</div></div></div>',
-        expect: { inOrder: ['Hi team,', 'The draft is attached.'], absent: ['Arjun Pillai'] } },
+        expect: { inOrder: ['Hi team,', 'agree with most of the plan', 'please move the launch to the second week of April'] }, },
+    { name: 'Gmail signature kept unless removal is asked for', html: '<div dir="ltr"><div>Hi team,</div><div>The draft is attached.</div><div><br></div>-- <br><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Arjun Pillai<br>Trivandrum</div></div></div>',
+        expect: { inOrder: ['Hi team,', 'The draft is attached.', 'Arjun Pillai', 'Trivandrum'] } },
     { name: 'Text in angle brackets', html: '<div dir="ltr">Replace &lt;your name&gt; with your name. Use List&lt;String&gt; and send the &lt;draft&gt; by Friday.</div>',
-        expect: { inOrder: ['Replace <your name> with your name.', 'List<String>', 'send the <draft> by Friday'] },
-        todo: 'report #1: Outlook, Gmail and Word drop it' },
+        expect: { inOrder: ['Replace <your name> with your name.', 'List<String>', 'send the <draft> by Friday'] }, },
     { name: 'Characters Markdown would escape', html: '<div dir="ltr">Price is $5 * 3 = $15 and file_name_v2.txt, 2*3*4 and # not a heading.<div>1990. A great year.</div><div>- not a list, just a dash</div><div>[draft] item #1</div></div>',
         expect: { inOrder: ['$5 * 3 = $15', 'file_name_v2.txt', '2*3*4', '# not a heading', '1990. A great year', '- not a list', '[draft] item #1'], skip: ['markdown'] },
         todo: 'report #4: WhatsApp shows backslashes and turns an asterisk into an underscore' },

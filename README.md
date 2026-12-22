@@ -42,7 +42,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 ## What It Fixes
 
 - Outlook/Word formatting garbage (MSO styles, broken lists, `<o:p>` tags)
-- Gmail wrapper cruft and signatures
+- Gmail wrapper cruft, and signatures if you ask
 - PDF line breaks and hyphenation artifacts
 - Marketing email layout tables and tracking pixels
 - Mojibake (UTF-8 decoded as Windows-1252)
