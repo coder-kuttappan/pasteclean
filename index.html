@@ -958,6 +958,21 @@ function normalizeGeneral(text, { keepBreaks = false } = {}) {
     return r.trim();
 }
 
+// Plain text with no HTML: a single line break would be lost in Outlook,
+// Gmail and Word, so "Ship to: / Asha Menon / 12 Lake Road" ran into one
+// line. Keep each break, except inside hard-wrapped prose (a long line that
+// stops mid-sentence), which still flows back into one paragraph.
+function normalizePlain(text) {
+    const lines = normalizeGeneral(text).split('\n');
+    const special = l => /^\s*([-*+]\s|[>|]|\d+[.)]\s|```)/.test(l);
+    return lines.map((line, i) => {
+        const next = lines[i + 1];
+        if (!line.trim() || !next?.trim() || special(line) || special(next)) return line;
+        const wrapped = line.length >= 50 && !/[.!?:;]$/.test(line.trim());
+        return wrapped ? line : line + '  ';
+    }).join('\n');
+}
+
 function normalizeHtmlGeneral(html) {
     const cleaned = cleanEmailHtml(html);
     const md = htmlToMarkdown(cleaned);
@@ -971,6 +986,29 @@ function isZeroSize(el) {
 
 function cleanEmailHtml(html) {
     let doc = new DOMParser().parseFromString(html, 'text/html');
+
+    // Google Docs wraps the whole copy in <b style="font-weight:normal">, which
+    // became a stray ** line above and below, and marks bold and italic with
+    // styles only, which are stripped below
+    doc.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
+    if (/docs-internal-guid/.test(html)) {
+        doc.querySelectorAll('span[style]').forEach(span => {
+            const bold = /font-weight\s*:\s*(bold|[6-9]00)/i.test(span.style.cssText);
+            const italic = /font-style\s*:\s*italic/i.test(span.style.cssText);
+            if (!span.textContent.trim() || !(bold || italic)) return;
+            let inner = doc.createDocumentFragment();
+            inner.append(...span.childNodes);
+            if (italic) { const em = doc.createElement('em'); em.append(inner); inner = em; }
+            if (bold) { const strong = doc.createElement('strong'); strong.append(inner); inner = strong; }
+            span.append(inner);
+        });
+    }
+    // A list nested as a sibling of its parent item (Google Docs does this)
+    // belongs inside that item, or it reads as one flat list
+    doc.querySelectorAll('ul > ul, ul > ol, ol > ol, ol > ul').forEach(list => {
+        const item = list.previousElementSibling;
+        if (item?.tagName === 'LI') item.append(list);
+    });
 
     // Remove script, style, head elements
     doc.querySelectorAll('script, style, head, link, meta').forEach(el => el.remove());
@@ -2110,17 +2148,17 @@ function runPipeline() {
         case 'outlook':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'outlook')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'word':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'word')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'gmail':
             intermediateMarkdown = pastedHTML
                 ? normalizeGmail(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'pdf':
             if (pastedHTML && hasSignificantHtml(pastedHTML)) {
@@ -2144,7 +2182,7 @@ function runPipeline() {
         default:
             intermediateMarkdown = (pastedHTML && hasSignificantHtml(pastedHTML))
                 ? normalizeHtmlGeneral(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
     }
 
     usedPlainFallback = false;
@@ -2152,7 +2190,7 @@ function runPipeline() {
     if (pastedHTML && ['general', 'gmail', 'outlook', 'word', 'pdf'].includes(currentInputMode)) {
         const letters = t => (t.match(/[\p{L}\p{N}]/gu) || []).length;
         if (letters(intermediateMarkdown) < letters(plain) / 3) {
-            intermediateMarkdown = normalizeGeneral(plain);
+            intermediateMarkdown = normalizePlain(plain);
             usedPlainFallback = true;
         }
     }
