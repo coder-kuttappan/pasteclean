@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!-- The browser enforces this: apart from the visit counter, the page can't load from or
+         send to any other site. That includes pictures inside pasted emails. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://coderkuttappan.goatcounter.com; connect-src https://coderkuttappan.goatcounter.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Paste Clean — Fix What You Paste</title>
     <meta name="description" content="Smart paste cleaner. Pick where you copied from, where you're pasting to — get perfectly cleaned text. Word, Gmail, Outlook, Excel, WhatsApp.">
@@ -18,9 +21,9 @@
     <meta name="twitter:description" content="Smart paste cleaner. Copy from anywhere, paste into the format you need.">
     <link rel="canonical" href="https://pasteclean.coderkuttappan.com">
     <meta name="google-site-verification" content="eNmP6IuKCpaQO_ytAbOWf5EhNzWJUzBv61nENES2N0s" />
-    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/turndown@7.2.2/dist/turndown.js" integrity="sha384-y1uQowoOYeryxQzS1ggrU/3yu31Fcejfc70pzL+TsVoVINnG7UC6g7ch3kdvfiJF" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js" integrity="sha384-2TroN1N6OfLQ+K4qttptnIfMREzUlMa3hW/nZqDZXv7Sm9BkESfGEupDEqCbzyRl" crossorigin="anonymous"></script>
+    <script src="lib/marked-15.0.12.min.js"></script>
+    <script src="lib/turndown-7.2.2.js"></script>
+    <script src="lib/turndown-plugin-gfm-1.0.2.js"></script>
     <script>
         // Apply theme before paint to prevent flash
         (function() {
@@ -105,6 +108,29 @@
         .bubble { position: relative; border: 3px solid var(--line); background: var(--paper); padding: 8px 12px; font-size: 15px; font-weight: 600; line-height: 1.3; min-width: 0; }
         .bubble svg { position: absolute; left: -13px; top: 50%; margin-top: -9px; width: 13px; height: 18px; overflow: visible; }
         .bubble path { fill: var(--paper); stroke: var(--line); stroke-width: 3; }
+
+        dialog { margin: auto; width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 0; border: 4px solid var(--line); background: var(--paper); color: var(--ink); }
+        dialog::backdrop { background: rgba(21,21,21,.6); }
+        .proof { padding: 20px 22px 22px; display: grid; gap: 18px; }
+        .proof h2 { font-size: 27px; font-weight: 800; font-stretch: 112%; line-height: 1.1; text-wrap: balance; }
+        .proof-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+        .strip { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border: 3px solid var(--line); background: var(--line); gap: 3px; }
+        .strip li { background: var(--panel); display: flex; flex-direction: column; }
+        .strip svg { display: block; width: 100%; height: auto; border-bottom: 3px solid var(--line); background: var(--hover); }
+        .strip p { padding: 10px 13px 13px; font-size: 15px; line-height: 1.4; }
+        .art { stroke: var(--line); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: var(--panel); }
+        .art .none { fill: none; } .art .ink { fill: var(--line); } .art .paper { fill: #fbfbf7; } .art .red { stroke: var(--edge); fill: none; }
+        html.dark .art .red { stroke: #ff8a7f; }
+        .dare { background: #151515; color: #fff; padding: 16px 20px 18px; }
+        .dare h3 { color: var(--on-ink); font-size: 21px; font-weight: 800; font-stretch: 110%; line-height: 1.2; margin-bottom: 6px; }
+        .dare ol { padding-left: 1.3em; display: grid; gap: 3px; } .dare ::marker { font-weight: 800; color: var(--on-ink); }
+        .dare p { margin-top: 8px; font-weight: 600; }
+        .proof .small { font-size: 14.5px; color: var(--soft); max-width: 72ch; }
+        @media (max-width: 640px) {
+            .proof { padding: 14px; gap: 14px; } .proof h2 { font-size: 22px; }
+            .strip { grid-template-columns: 1fr; } .strip li { flex-direction: row; align-items: center; }
+            .strip svg { width: 118px; flex: none; border-bottom: 0; border-right: 3px solid var(--line); align-self: stretch; }
+        }
 
         footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; font-size: 14px; color: var(--soft); padding: 0 2px; }
         .source { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
@@ -207,7 +233,7 @@
             </div>
             <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
             <div class="foot">
-                <p>All processing happens in your browser. Nothing is sent anywhere.</p>
+                <p>Your text never leaves this browser. We only count visits. <button class="text-btn" onclick="document.getElementById('proof').showModal()">How do I know?</button></p>
                 <button onclick="clearAll()" class="big">Clear</button>
             </div>
         </section>
@@ -262,6 +288,48 @@
             <p id="output-hint" class="hidden" hidden></p>
         </section>
     </main>
+
+    <dialog id="proof" aria-labelledby="proof-title" onclick="if (event.target === this) this.close()">
+        <div class="proof">
+            <div class="proof-head">
+                <h2 id="proof-title">Where your text goes. Spoiler: nowhere.</h2>
+                <button class="big" onclick="document.getElementById('proof').close()">Close</button>
+            </div>
+            <ol class="strip">
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="92" y="22" width="126" height="96"/><path class="ink" d="M92 22h126v18H92z"/>
+                        <rect class="paper" x="22" y="42" width="54" height="68"/><path class="none" d="M33 60h32M33 74h32M33 88h20"/>
+                        <path class="red" d="M84 80h62m-14-13 14 13-14 13" stroke-width="6"/></g></svg>
+                    <p>You paste. Your text lands in this tab, on your own computer.</p>
+                </li>
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="38" y="14" width="164" height="112"/><path class="ink" d="M38 14h164v18H38z"/>
+                        <image href="kuttappan.jpg" x="54" y="44" width="68" height="68"/><rect class="none" x="54" y="44" width="68" height="68"/>
+                        <rect class="paper" x="138" y="46" width="48" height="62"/><path class="none" d="M148 62h28M148 76h28M148 90h18"/></g></svg>
+                    <p>I clean it right here. My code came to you, so your text never has to go to my code.</p>
+                </li>
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="34" y="18" width="84" height="104"/><path class="none" d="M34 52h84M34 86h84"/><path class="none" d="M48 35h22M48 69h22M48 103h22"/>
+                        <path class="none" d="M118 104c26 0 18 14 42 14"/><rect class="ink" x="160" y="108" width="20" height="18"/><path class="none" d="M180 113h12M180 121h12"/></g>
+                        <g fill="var(--ink)" font-weight="800" font-family="inherit"><text x="136" y="72" font-size="20">z</text><text x="152" y="54" font-size="27">z</text><text x="174" y="34" font-size="35">z</text></g></svg>
+                    <p>The server sent you this page, then went back to sleep. It never sees your text.</p>
+                </li>
+            </ol>
+            <div class="dare">
+                <h3>Don't trust me? Good. Try this.</h3>
+                <ol>
+                    <li>Turn off your Wi-Fi. Yes, really.</li>
+                    <li>Paste something here and copy the result.</li>
+                    <li>It still works, because there was nobody to send it to.</li>
+                </ol>
+                <p>Then turn it back on. You have meetings.</p>
+            </div>
+            <p class="small">What we do count: visits, using GoatCounter. It gets basic details such as the page, screen size and the site you came from, never what you paste. Your paste count and settings stay in this browser. Pictures inside emails aren't loaded here, so pasting one doesn't tip off the sender. <a href="https://github.com/coder-kuttappan/pasteclean">Read the code</a></p>
+        </div>
+    </dialog>
 
     <div id="stats" hidden><span id="stat-mode"></span><span id="stat-changes"></span></div>
     <footer>
@@ -2105,6 +2173,6 @@ updateBench();
 renderPasteCounter();
 </script>
 <script>window.goatcounter = { path: function (p) { return location.host + p } }</script>
-<script data-goatcounter="https://coderkuttappan.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+<script data-goatcounter="https://coderkuttappan.goatcounter.com/count" async src="lib/goatcounter.js"></script>
 </body>
 </html>

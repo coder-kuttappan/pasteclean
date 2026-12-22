@@ -13,7 +13,7 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 3. **Pick the destination** — Markdown, Outlook, Gmail, Word, or WhatsApp
 4. **Copy** the cleaned output
 
-Everything runs in your browser. Nothing is sent to any server.
+Your text never leaves your browser. The site counts visits with GoatCounter, and a browser rule (Content Security Policy) stops the page from contacting any other site.
 
 ## What It Fixes
 
@@ -36,8 +36,7 @@ Everything runs in your browser. Nothing is sent to any server.
 ## Tech Stack
 
 - Vanilla HTML/CSS/JS (single file)
-- [Tailwind CSS](https://tailwindcss.com/) via CDN
-- [marked.js](https://marked.js.org/) — Markdown to HTML
+- [marked.js](https://marked.js.org/) — Markdown to HTML (all libraries are kept in `lib/`, unmodified)
 - [Turndown](https://github.com/mixmark-io/turndown) — HTML to Markdown
 - [turndown-plugin-gfm](https://github.com/mixmark-io/turndown/tree/master/packages/turndown-plugin-gfm) — GFM table support
 
