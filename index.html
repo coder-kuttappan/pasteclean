@@ -960,17 +960,32 @@ function normalizeGeneral(text, { keepBreaks = false } = {}) {
 
 // Plain text with no HTML: a single line break would be lost in Outlook,
 // Gmail and Word, so "Ship to: / Asha Menon / 12 Lake Road" ran into one
-// line. Keep each break, except inside hard-wrapped prose (a long line that
-// stops mid-sentence), which still flows back into one paragraph.
+// line. Keep each break, except in hard-wrapped prose: a paragraph whose lines
+// are mostly long, which still flows into one. Code between ``` fences is left
+// exactly as it is, since trailing spaces can break a pasted command.
 function normalizePlain(text) {
     const lines = normalizeGeneral(text).split('\n');
-    const special = l => /^\s*([-*+]\s|[>|]|\d+[.)]\s|```)/.test(l);
-    return lines.map((line, i) => {
-        const next = lines[i + 1];
-        if (!line.trim() || !next?.trim() || special(line) || special(next)) return line;
-        const wrapped = line.length >= 50 && !/[.!?:;]$/.test(line.trim());
-        return wrapped ? line : line + '  ';
-    }).join('\n');
+    const special = l => /^\s*([-*+]\s|[>|]|\d+[.)]\s)/.test(l);
+    const out = [];
+    let para = [];
+    const flush = () => {
+        const body = para.slice(0, -1);
+        const wrapped = para.length > 1 && body.filter(l => l.length >= 50).length * 2 >= body.length;
+        para.forEach((line, i) => {
+            const next = para[i + 1];
+            out.push(!wrapped && next !== undefined && !special(line) && !special(next) ? line + '  ' : line);
+        });
+        para = [];
+    };
+    let inCode = false;
+    for (const line of lines) {
+        if (/^\s*```/.test(line)) { flush(); inCode = !inCode; out.push(line); continue; }
+        if (inCode) { out.push(line); continue; }
+        if (!line.trim()) { flush(); out.push(line); continue; }
+        para.push(line);
+    }
+    flush();
+    return out.join('\n');
 }
 
 function normalizeHtmlGeneral(html) {

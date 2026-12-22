@@ -89,6 +89,9 @@ for (const c of CASES) {
             for (const [a, b] of e.separateLines || []) {
                 if (lines.some(l => l.includes(a) && l.includes(b))) problems.push(`${d}: "${a}" and "${b}" on one line`);
             }
+            for (const [a, b] of e.sameLine || []) {
+                if (!lines.some(l => l.includes(a) && l.includes(b))) problems.push(`${d}: "${a}" and "${b}" not on one line`);
+            }
             if (d === 'whatsapp') continue; // WhatsApp has no tables or nesting
             if (e.depth && o.depth < e.depth) problems.push(`${d}: list depth ${o.depth}, expected ${e.depth}`);
             if (e.cells && o.cells < e.cells) problems.push(`${d}: ${o.cells} table cells, expected ${e.cells}`);
