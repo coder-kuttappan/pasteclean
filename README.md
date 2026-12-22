@@ -4,6 +4,8 @@
 
 [pasteclean.coderkuttappan.com](https://pasteclean.coderkuttappan.com)
 
+![Paste Clean turning an Outlook email into clean text for Gmail](og-image.png)
+
 Paste Clean is a smart clipboard cleaner that understands where your text came from and where it's going. Pick the source app, pick the destination — get perfectly formatted text.
 
 ## How It Works
@@ -13,7 +15,29 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 3. **Pick the destination** — Markdown, Outlook, Gmail, Word, or WhatsApp
 4. **Copy** the cleaned output
 
-Your text never leaves your browser. The site counts visits with GoatCounter, and a browser rule (Content Security Policy) stops the page from contacting any other site.
+**Your text never leaves your browser.** See [Privacy](#privacy) for how to check that yourself.
+
+## Privacy
+
+Most tools ask you to trust them. This one you can check.
+
+**Where your text goes:** from your clipboard, into the browser tab, and back to your clipboard. The cleaning code is downloaded to your computer with the page, so your text never has to go anywhere.
+
+**Check it yourself**
+
+- **The easy way:** open the site, turn off your Wi-Fi, then paste something and copy the result. It still works.
+- **The thorough way:** open your browser's developer tools, choose the Network tab, and paste. Nothing is sent.
+- **The very thorough way:** read [`tests/privacy.test.mjs`](tests/privacy.test.mjs). It pastes an email, tries to smuggle the text out, and fails if anything gets through. It has to pass before any change goes live.
+
+**What enforces it:** a [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) at the top of `index.html`. It tells the browser to block background requests to every site except the visit counter, even if a bug or a bad library tried to make one. All libraries are served from this repo.
+
+**What the site does collect:** visits, counted with [GoatCounter](https://www.goatcounter.com). It receives basic details such as the page, your screen size and the site you came from. It never receives what you paste.
+
+**What stays in your browser:** your theme, your last destination, and how many times you've pasted.
+
+**Pictures in emails:** they aren't loaded in the preview, because that would tell the sender's server someone had opened them. They're still included in what you copy, so the app you paste into may load them.
+
+Found a hole in any of this? Please [open an issue](https://github.com/coder-kuttappan/pasteclean/issues).
 
 ## What It Fixes
 

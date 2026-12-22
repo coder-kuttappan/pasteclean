@@ -12,13 +12,15 @@
     <meta property="og:description" content="Why can't you copy-paste from Word to Outlook in 2026 without all hell breaking loose? Pick where you copied from, where it's going, get clean text.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://pasteclean.coderkuttappan.com">
-    <meta property="og:image" content="https://pasteclean.coderkuttappan.com/og-image.png">
+    <meta property="og:image" content="https://pasteclean.coderkuttappan.com/og-image.png?v=2">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:image" content="https://pasteclean.coderkuttappan.com/og-image.png">
+    <meta name="twitter:image" content="https://pasteclean.coderkuttappan.com/og-image.png?v=2">
     <meta name="twitter:title" content="Paste Clean — Fix What You Paste">
     <meta name="twitter:description" content="Smart paste cleaner. Copy from anywhere, paste into the format you need.">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="canonical" href="https://pasteclean.coderkuttappan.com">
     <meta name="google-site-verification" content="eNmP6IuKCpaQO_ytAbOWf5EhNzWJUzBv61nENES2N0s" />
     <script src="lib/marked-15.0.12.min.js"></script>
@@ -137,6 +139,9 @@
         .source svg { width: 17px; height: 17px; }
         #paste-counter { font-variant-numeric: tabular-nums; }
 
+        /* Keep all 8 sources tidy: one row on laptops, two even rows on small windows */
+        @media (max-width: 1290px) and (min-width: 1081px) { .from .choices { flex-wrap: nowrap; } .from .choices button { padding: 4px 5px; font-size: 14px; font-stretch: 80%; } }
+        @media (max-width: 1080px) and (min-width: 861px) { .from .choices { display: grid; grid-template-columns: repeat(4, 1fr); } }
         @media (max-width: 1080px) and (min-width: 861px) { .kuttappan img { width: 56px; height: 56px; } #btn-copy { min-width: 0; } .bubble { font-size: 14px; } }
         @media (max-width: 860px) {
             body { border-width: 6px; padding: 8px; }
