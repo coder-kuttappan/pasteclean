@@ -111,6 +111,8 @@ export const CASES = [
         expect: { inOrder: ['I went through the spreadsheet last night and the totals', 'Asha Menon', 'Finance, Example Ltd', '+91 98450 00000'], separateLines: [['Asha Menon', 'Finance'], ['Example Ltd', '+91']] } },
     { name: 'Plain text: wrapped lines that end in a full stop still flow', plain: 'The release went out last night and everything looks good so far.\nWe still need to update the docs. Can someone pick that up before the\nweekend?\n\nThanks,\nRavi',
         expect: { inOrder: ['looks good so far. We still need to update the docs. Can someone pick that up before the weekend?', 'Thanks,', 'Ravi'], separateLines: [['Thanks,', 'Ravi']], sameLine: [['so far.', 'We still']], skip: ['markdown', 'whatsapp'] } },
+    { name: 'Plain text: two long sentences on their own lines stay apart', plain: 'I have tried to set up the mail tools for the office machines.\nHowever when I open the mail app I get an error about the profile.',
+        expect: { inOrder: ['office machines.', 'However when I open'], separateLines: [['office machines.', 'However']] } },
     { name: 'Plain text: code keeps its exact line ends', plain: 'Run this:\n\n```\n./configure --prefix=/opt/app \\\n  --enable-tests\nmake\n```\n\nThen restart.',
         expect: { inOrder: ['Run this:', '--prefix=/opt/app \\ --enable-tests', 'make', 'Then restart.'], absent: ['\\  \n', 'tests  \n'] } },
     { name: 'Plain text with Outlook mojibake', plain: 'Donâ€™t forget the â€œquotesâ€\x9d please.\nThanks',
