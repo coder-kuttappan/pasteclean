@@ -803,7 +803,9 @@ function dismissSuggestion() {
 // messages have no classes, only its link attribute or default inline font.
 const GMAIL_HTML = /class="?[^">]*gmail_|data-smartmail|googlequote|data-saferedirecturl|data-hovercard-id|class="?[^">]*\ba3s\b|color: ?rgb\(34, ?34, ?34\);[^">]*font-family: ?Arial, ?Helvetica, ?sans-serif; ?font-size: ?small/i;
 const MSO_HTML = /class="?[^">]*Mso|<o:p>|xmlns:o="urn:schemas-microsoft-com/i;
-const EXCEL_HTML = /xmlns:x="urn:schemas-microsoft-com:office:excel"|ProgId.*Excel/i;
+// Outlook's own HTML also declares the Excel namespace, so an Outlook or Word
+// message (MsoNormal paragraphs) only counts as Excel when it says so outright
+const EXCEL_HTML = /ProgId.*Excel|^(?![\s\S]*class="?(?:MsoNormal|WordSection))[\s\S]*xmlns:x="urn:schemas-microsoft-com:office:excel"/i;
 
 // "[10:32, 22/12/2026] Asha: ", "[22/12/26, 10:32:15 AM] Asha: " or the chat
 // export form "22/12/26, 10:32 - Asha: "
@@ -956,6 +958,38 @@ function normalizeGeneral(text, { keepBreaks = false } = {}) {
     return r.trim();
 }
 
+// Plain text with no HTML: a single line break would be lost in Outlook,
+// Gmail and Word, so "Ship to: / Asha Menon / 12 Lake Road" ran into one
+// line. Keep each break, except in hard-wrapped prose: a paragraph whose lines
+// are mostly long, with at least one stopping mid-sentence, flows into one. Code between ``` fences is left
+// exactly as it is, since trailing spaces can break a pasted command.
+function normalizePlain(text) {
+    const lines = normalizeGeneral(text).split('\n');
+    const special = l => /^\s*([-*+]\s|[>|]|\d+[.)]\s)/.test(l);
+    const out = [];
+    let para = [];
+    const flush = () => {
+        const body = para.slice(0, -1);
+        // Wrapped: most lines long, and at least one stops mid-sentence
+        const wrapped = para.length > 1 && body.filter(l => l.length >= 50).length * 2 >= body.length
+            && body.some(l => !/[.!?:;]$/.test(l.trim()));
+        para.forEach((line, i) => {
+            const next = para[i + 1];
+            out.push(!wrapped && next !== undefined && !special(line) && !special(next) ? line + '  ' : line);
+        });
+        para = [];
+    };
+    let inCode = false;
+    for (const line of lines) {
+        if (/^\s*```/.test(line)) { flush(); inCode = !inCode; out.push(line); continue; }
+        if (inCode) { out.push(line); continue; }
+        if (!line.trim()) { flush(); out.push(line); continue; }
+        para.push(line);
+    }
+    flush();
+    return out.join('\n');
+}
+
 function normalizeHtmlGeneral(html) {
     const cleaned = cleanEmailHtml(html);
     const md = htmlToMarkdown(cleaned);
@@ -969,6 +1003,29 @@ function isZeroSize(el) {
 
 function cleanEmailHtml(html) {
     let doc = new DOMParser().parseFromString(html, 'text/html');
+
+    // Google Docs wraps the whole copy in <b style="font-weight:normal">, which
+    // became a stray ** line above and below, and marks bold and italic with
+    // styles only, which are stripped below
+    doc.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
+    if (/docs-internal-guid/.test(html)) {
+        doc.querySelectorAll('span[style]').forEach(span => {
+            const bold = /font-weight\s*:\s*(bold|[6-9]00)/i.test(span.style.cssText);
+            const italic = /font-style\s*:\s*italic/i.test(span.style.cssText);
+            if (!span.textContent.trim() || !(bold || italic)) return;
+            let inner = doc.createDocumentFragment();
+            inner.append(...span.childNodes);
+            if (italic) { const em = doc.createElement('em'); em.append(inner); inner = em; }
+            if (bold) { const strong = doc.createElement('strong'); strong.append(inner); inner = strong; }
+            span.append(inner);
+        });
+    }
+    // A list nested as a sibling of its parent item (Google Docs does this)
+    // belongs inside that item, or it reads as one flat list
+    doc.querySelectorAll('ul > ul, ul > ol, ol > ol, ol > ul').forEach(list => {
+        const item = list.previousElementSibling;
+        if (item?.tagName === 'LI') item.append(list);
+    });
 
     // Remove script, style, head elements
     doc.querySelectorAll('script, style, head, link, meta').forEach(el => el.remove());
@@ -1016,12 +1073,14 @@ function cleanEmailHtml(html) {
         }
     });
 
-    // Remove truly empty elements (no text, images or dividers)
-    doc.querySelectorAll('span, div, p, td, tr, table').forEach(el => {
+    // Remove truly empty elements (no text, images or dividers). Not table
+    // cells: only data tables are left, and an empty cell holds its column.
+    doc.querySelectorAll('span, div, p, tr, table').forEach(el => {
         if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.remove();
         }
     });
+    doc.querySelectorAll('table').forEach(prepareDataTable);
 
     return doc.body.innerHTML;
 }
@@ -1084,21 +1143,107 @@ function unwrapLayoutTables(doc) {
 function isDataTable(table) {
     // Has th elements = almost certainly a data table
     if (table.querySelector('th')) return true;
+    if (table.querySelector('table')) return false; // tables inside tables are layout
 
     const rows = table.querySelectorAll(':scope > tbody > tr, :scope > tr');
     if (rows.length < 2) return false;
+    const grid = tableGrid(table);
+    const widths = grid.map(r => r.length);
+    const maxCols = Math.max(...widths);
+    if (maxCols < 2) return false;
 
-    const colCounts = Array.from(rows).map(
-        tr => tr.querySelectorAll(':scope > td, :scope > th').length
-    );
-    const maxCols = Math.max(...colCounts);
+    // Layout signs: fewer than two columns that hold text (spacer columns,
+    // or cells spanning the whole width), or a cell holding a whole message
+    const textCols = new Set();
+    grid.forEach(row => row.forEach((cell, c) => { if (cell?.textContent.trim()) textCols.add(c); }));
+    if (textCols.size < 2) return false;
+    const cells = [...table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td')];
 
-    // 1-2 column tables are almost always layout in email HTML.
-    // Only consider 3+ column tables with consistent structure as data.
+    // A drawn grid is a data table, even with two columns (Name | Priya) or a
+    // long cell: Outlook and Word tables have border="1" or side borders on
+    // their cells. Newsletter layouts draw none, or turn every border off.
+    const style = c => c.getAttribute('style') || '';
+    const sideBorder = c => /border(-left|-right)?\s*:[^;]*\bsolid\b/i.test(style(c));
+    const noBorder = c => /border(-left)?\s*:\s*none/i.test(style(c)) && /border(-right)?\s*:\s*none/i.test(style(c));
+    const drawn = (parseInt(table.getAttribute('border') || '0', 10) > 0 && !cells.every(noBorder))
+        || cells.filter(sideBorder).length * 2 >= cells.length;
+    if (drawn) return true;
+
+    // Undrawn, a cell holding a whole message is layout
+    if (cells.some(c => c.textContent.trim().split(/\s+/).length > 60)) return false;
+
+    // Otherwise 1-2 column tables are almost always layout in email HTML.
+    // Only consider 3+ column tables with consistent structure as data,
+    // counting merged cells as the columns they cover.
     if (maxCols < 3) return false;
+    return widths.every(w => w === widths[0]) && rows.length >= 3;
+}
 
-    const allSame = colCounts.every(c => c === colCounts[0]);
-    return allSame && rows.length >= 3;
+// Each row's cells as they sit on the grid, with merged cells (colspan,
+// rowspan) counted once per column and row they cover
+function tableGrid(table) {
+    const grid = [];
+    const rows = table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr');
+    rows.forEach((tr, r) => {
+        grid[r] ??= [];
+        let c = 0;
+        for (const cell of tr.querySelectorAll(':scope > td, :scope > th')) {
+            while (grid[r][c] !== undefined) c++;
+            const across = Math.min(parseInt(cell.getAttribute('colspan') || '1', 10) || 1, 50);
+            const down = Math.min(parseInt(cell.getAttribute('rowspan') || '1', 10) || 1, rows.length - r);
+            for (let dr = 0; dr < down; dr++) {
+                grid[r + dr] ??= [];
+                for (let dc = 0; dc < across; dc++) grid[r + dr][c + dc] = dr || dc ? null : cell;
+            }
+            c += across;
+        }
+    });
+    return grid.map(row => Array.from(row, x => x ?? null));
+}
+
+// Markdown tables have no merged cells or paragraphs, and need a header row:
+// give each covered position its own empty cell, so values stay in their
+// column, flatten cell content to one line, and make the first row the header
+function prepareDataTable(table) {
+    const doc = table.ownerDocument;
+    // The GFM plugin converts a table only when nothing comes before its first
+    // row group, and otherwise keeps it as raw HTML, which shows as text. Google
+    // Docs tables carry a <colgroup>; a <caption> becomes a line above the table.
+    table.querySelectorAll(':scope > colgroup, :scope > col').forEach(el => el.remove());
+    table.querySelectorAll(':scope > caption').forEach(caption => {
+        const p = doc.createElement('p');
+        p.append(...caption.childNodes);
+        table.before(p);
+        caption.remove();
+    });
+    const grid = tableGrid(table);
+    const width = Math.max(0, ...grid.map(r => r.length));
+    const rows = [...table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr')];
+    rows.forEach((tr, r) => {
+        const row = grid[r] || [];
+        while (row.length < width) row.push(null);
+        const cells = row.map(cell => cell || doc.createElement('td'));
+        cells.forEach(cell => {
+            cell.removeAttribute('colspan');
+            cell.removeAttribute('rowspan');
+            cell.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+            // A | in a cell would split it in two: hold it as a stand-in, and
+            // htmlToMarkdown writes it back escaped
+            const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) walker.currentNode.nodeValue = walker.currentNode.nodeValue.replace(/\|/g, '\uE07C');
+            cell.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6').forEach(block => block.append(' '));
+            cell.querySelectorAll('p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote').forEach(block => block.replaceWith(...block.childNodes));
+        });
+        tr.replaceChildren(...cells);
+    });
+    const first = rows[0];
+    if (first && ![...first.children].every(c => c.nodeName === 'TH')) {
+        first.replaceChildren(...[...first.children].map(td => {
+            const th = doc.createElement('th');
+            th.append(...td.childNodes);
+            return th;
+        }));
+    }
 }
 
 function normalizeMSO(html, source) {
@@ -1110,6 +1255,21 @@ function normalizeMSO(html, source) {
         commentsToRemove.push(walker.currentNode);
     }
     commentsToRemove.forEach(c => c.parentNode.removeChild(c));
+
+    // Read each Outlook/Word list paragraph's level and marker now: both live
+    // in mso- styles, which are stripped next. The marker (·, o, 1., a.) sits in
+    // a span of its own, so take it out of the text.
+    const listParas = [...doc.querySelectorAll('p[style*="mso-list"], [class*="MsoList"]')];
+    listParas.forEach(para => {
+        const m = (para.getAttribute('style') || '').match(/mso-list:\s*l(\d+)\s+level(\d+)/i);
+        para.dataset.level = m ? m[2] : '1';
+        if (m) para.dataset.msoList = '';
+        const ignore = para.querySelector('span[style*="mso-list:Ignore" i], span[style*="mso-list: Ignore" i]');
+        if (ignore) {
+            para.dataset.marker = ignore.textContent.replace(/[\s\u00A0]+/g, '');
+            ignore.remove();
+        }
+    });
 
     doc.querySelectorAll('o\\:p').forEach(el => {
         while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
@@ -1134,7 +1294,6 @@ function normalizeMSO(html, source) {
         }
     });
 
-    const listParas = doc.querySelectorAll('.MsoListParagraph, [class*="MsoList"]');
     if (listParas.length > 0) {
         convertMsoListsToReal(doc, listParas);
     }
@@ -1163,33 +1322,66 @@ function normalizeMSO(html, source) {
     return normalizeGeneral(md, { keepBreaks: true });
 }
 
+// Rebuild Outlook/Word list paragraphs as real, nested lists. Items join the
+// list directly above (blank paragraphs in between are dropped); anything else
+// in between starts a new list, which keeps the item's own number.
 function convertMsoListsToReal(doc, listParas) {
-    let currentList = null;
+    const isEmpty = el => el.tagName === 'P' && !el.textContent.replace(/\u00A0/g, ' ').trim() && !el.querySelector('img');
+    let stack = []; // open lists, outermost first: { list, level }
 
     listParas.forEach(para => {
-        const text = para.textContent.trim();
-        const isNumbered = /^\d+[.)]\s/.test(text) || /level\d.*decimal/i.test(para.getAttribute('style') || '');
-        const listTag = isNumbered ? 'ol' : 'ul';
+        const level = parseInt(para.dataset.level || '1', 10);
+        let marker = para.dataset.marker;
+        if (marker === undefined) {
+            // No marker span: the marker may be typed at the start of the text.
+            // Only a bullet character or a number counts, plus a single letter or
+            // roman numeral when Outlook marked the paragraph as a list item, so
+            // words like "Yes." or "Dr." stay
+            const numberLike = 'msoList' in para.dataset
+                ? '\\(?(?:\\d{1,3}|[a-zA-Z]|(?:x{0,3})(?:ix|iv|v?i{0,3})|(?:X{0,3})(?:IX|IV|V?I{0,3}))[.)]'
+                : '\\d{1,3}[.)]';
+            const typedMarker = new RegExp(`^[\\s\\u00A0]*([•·○►▪▸‣–\\-]|${numberLike})[\\s\\u00A0]+`);
+            const typed = para.textContent.match(typedMarker);
+            marker = typed && typed[1].replace(/[().]/g, '') !== '' ? typed[1] : '';
+            if (marker) {
+                const first = [...para.childNodes].find(n => n.textContent.trim());
+                if (first?.nodeType === 3) first.textContent = first.textContent.replace(typedMarker, '');
+            }
+        }
+        const numbered = /^\(?[0-9a-zA-Z]{1,4}[.)]$/.test(marker);
+        const tag = numbered ? 'ol' : 'ul';
+        const startAt = /^\d+[.)]$/.test(marker) ? parseInt(marker, 10) : 1;
 
-        const parent = para.parentNode;
-        // Only join the list directly above; otherwise text between lists is reordered
-        if (!currentList || currentList.nextElementSibling !== para || currentList.tagName.toLowerCase() !== listTag) {
-            currentList = doc.createElement(listTag);
-            parent.insertBefore(currentList, para);
+        let prev = para.previousElementSibling;
+        const gaps = [];
+        while (prev && isEmpty(prev)) { gaps.push(prev); prev = prev.previousElementSibling; }
+        if (!stack.length || prev !== stack[0].list) stack = [];
+        else gaps.forEach(g => g.remove());
+
+        while (stack.length && stack[stack.length - 1].level > level) stack.pop();
+        let top = stack[stack.length - 1];
+        const newList = () => {
+            const list = doc.createElement(tag);
+            if (startAt > 1) list.setAttribute('start', startAt);
+            return list;
+        };
+        if (!top || top.level < level) {
+            const list = newList();
+            if (top) (top.list.lastElementChild || top.list).appendChild(list);
+            else para.parentNode.insertBefore(list, para);
+            top = { list, level };
+            stack.push(top);
+        } else if (top.list.tagName.toLowerCase() !== tag) {
+            const list = newList();
+            top.list.after(list);
+            if (stack.length === 1) stack[0].list = list;
+            top.list = list;
         }
 
         const li = doc.createElement('li');
-        let content = para.innerHTML;
-        const tempDiv = doc.createElement('div');
-        tempDiv.innerHTML = content;
-        const firstText = tempDiv.firstChild;
-        if (firstText && firstText.nodeType === 3) {
-            firstText.textContent = firstText.textContent.replace(/^[\s\u00A0]*[•·○►▪▸‣–\-]\s*/, '');
-            firstText.textContent = firstText.textContent.replace(/^[\s\u00A0]*\d+[.)]\s*/, '');
-        }
-        li.innerHTML = tempDiv.innerHTML;
-        currentList.appendChild(li);
-        parent.removeChild(para);
+        li.innerHTML = para.innerHTML;
+        top.list.appendChild(li);
+        para.remove();
     });
 }
 
@@ -1625,14 +1817,12 @@ function normalizeExcel(html, plain) {
 }
 
 function tableElementToMarkdown(table) {
-    const rows = [];
-    table.querySelectorAll('tr').forEach(tr => {
-        const cells = [];
-        tr.querySelectorAll('td, th').forEach(cell => {
-            cells.push(cell.textContent.trim().replace(/\|/g, '\\|'));
-        });
-        rows.push(cells);
-    });
+    // Merged cells leave an empty cell for each position they cover, so a
+    // Total spanning two columns doesn't pull its number into the wrong one
+    const rows = tableGrid(table).map(row => row.map(cell =>
+        cell ? cell.textContent.trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|') : ''));
+    const width = Math.max(0, ...rows.map(r => r.length));
+    rows.forEach(r => { while (r.length < width) r.push(''); });
     return buildMarkdownTable(rows);
 }
 
@@ -1761,7 +1951,7 @@ function htmlToMarkdown(html) {
         },
     });
 
-    return td.turndown(html);
+    return td.turndown(html).replace(/\uE07C/g, '\\|');
 }
 
 function countChanges(original, cleaned) {
@@ -1975,17 +2165,17 @@ function runPipeline() {
         case 'outlook':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'outlook')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'word':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'word')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'gmail':
             intermediateMarkdown = pastedHTML
                 ? normalizeGmail(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'pdf':
             if (pastedHTML && hasSignificantHtml(pastedHTML)) {
@@ -2009,7 +2199,7 @@ function runPipeline() {
         default:
             intermediateMarkdown = (pastedHTML && hasSignificantHtml(pastedHTML))
                 ? normalizeHtmlGeneral(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
     }
 
     usedPlainFallback = false;
@@ -2017,7 +2207,7 @@ function runPipeline() {
     if (pastedHTML && ['general', 'gmail', 'outlook', 'word', 'pdf'].includes(currentInputMode)) {
         const letters = t => (t.match(/[\p{L}\p{N}]/gu) || []).length;
         if (letters(intermediateMarkdown) < letters(plain) / 3) {
-            intermediateMarkdown = normalizeGeneral(plain);
+            intermediateMarkdown = normalizePlain(plain);
             usedPlainFallback = true;
         }
     }
