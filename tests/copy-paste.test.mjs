@@ -20,15 +20,17 @@ const MESSAGES = {
         <div style="border:none;border-left:solid blue 1.5pt;padding:0cm 0cm 0cm 4pt"><p class="MsoNormal">Older message</p></div>`),
 };
 
+const TYPES = { js: 'text/javascript', jpg: 'image/jpeg', woff2: 'font/woff2' };
 let server, base, browser;
 before(async () => {
     if (skip) return;
-    const index = await readFile(new URL('../index.html', import.meta.url));
-    server = createServer((req, res) => {
-        res.setHeader('content-type', 'text/html; charset=utf-8');
-        const name = req.url.slice(1);
-        res.end(name === 'editor' ? '<div id="e" contenteditable style="min-height:200px"></div>'
-            : MESSAGES[name] ? `<!doctype html><body>${MESSAGES[name]}` : index);
+    server = createServer(async (req, res) => {
+        const name = req.url.split('?')[0].slice(1) || 'index.html';
+        res.setHeader('content-type', TYPES[name.split('.').pop()] || 'text/html; charset=utf-8');
+        if (name === 'editor') return res.end('<div id="e" contenteditable style="min-height:200px"></div>');
+        if (MESSAGES[name]) return res.end(`<!doctype html><body>${MESSAGES[name]}`);
+        try { res.end(await readFile(new URL('../' + name, import.meta.url))); }
+        catch { res.statusCode = 404; res.end(); }
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${server.address().port}/`;
@@ -41,6 +43,7 @@ for (const [source, destination] of [['gmail', 'word'], ['gmail', 'outlook'], ['
         const context = await browser.newContext();
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
         const page = await context.newPage();
+        page.setDefaultTimeout(8000);
         await page.route(/goatcounter|gc\.zgo\.at/, r => r.abort());
 
         await page.goto(base + source);
