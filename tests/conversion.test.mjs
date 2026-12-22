@@ -24,6 +24,8 @@ const convert = c => page.evaluate(async ({ html, plain }) => {
     clearAll();
     sourceIsAutomatic = true;
     destinationPicked = false;
+    // With no plain text given, use what the HTML shows, as a browser would
+    plain ??= new DOMParser().parseFromString(html, 'text/html').body.textContent;
     const input = document.getElementById('input');
     input.value = plain;
     const data = new DataTransfer();
@@ -64,7 +66,7 @@ const convert = c => page.evaluate(async ({ html, plain }) => {
     }
     frame.remove();
     return out;
-}, { html: c.html || '', plain: c.plain ?? (c.html || '').replace(/<[^>]+>/g, ' ') });
+}, { html: c.html || '', plain: c.plain ?? null });
 
 for (const c of CASES) {
     test(c.name, { todo: c.todo }, async () => {
