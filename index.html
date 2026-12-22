@@ -583,9 +583,9 @@ function cleanEmailHtml(html) {
         }
     });
 
-    // Remove truly empty elements (no text, no images)
+    // Remove truly empty elements (no text, images or dividers)
     doc.querySelectorAll('span, div, p, td, tr, table').forEach(el => {
-        if (!el.textContent.trim() && !el.querySelector('img')) {
+        if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.remove();
         }
     });
@@ -712,7 +712,7 @@ function normalizeMSO(html, source) {
 
     doc.querySelectorAll('[class]').forEach(el => el.removeAttribute('class'));
     doc.querySelectorAll('span').forEach(el => {
-        if (!el.textContent.trim() && !el.querySelector('img')) {
+        if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.parentNode.removeChild(el);
         }
     });

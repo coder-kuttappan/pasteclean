@@ -106,3 +106,10 @@ test('WhatsApp keeps quotes, bold and italic', async () => {
     const heading = await page.evaluate(() => formatWhatsApp('# My **big** title').text);
     assert.equal(heading, '*My big title*');
 });
+
+test('Outlook 2003 divider inside an otherwise empty block survives', async () => {
+    const r = await paste(wrap(p('My reply.') +
+        '<div class="MsoNormal" align="center"><font size="3"><span style="font-size:12.0pt"><hr size="3" width="100%"></span></font></div>' +
+        p('<b>From:</b> Asha Test')));
+    assert.equal(r.md, 'My reply.\n\n---\n\n**From:** Asha Test');
+});
