@@ -9,7 +9,7 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 ## How It Works
 
 1. **Paste** your text into the input box
-2. **Pick the source** — Paste Clean auto-detects it, or you can choose manually (Outlook, Gmail, Word, PDF, Excel, Markdown)
+2. **Pick the source** — Paste Clean auto-detects it, or you can choose manually (Outlook, Gmail, WhatsApp, Word, PDF, Excel, Markdown)
 3. **Pick the destination** — Markdown, Outlook, Gmail, Word, or WhatsApp
 4. **Copy** the cleaned output
 
@@ -26,7 +26,7 @@ Everything runs in your browser. Nothing is sent to any server.
 
 ## Features
 
-- **Auto-detect**: Paste anything and Paste Clean suggests the right source mode
+- **Auto-detect**: Paste Clean switches to the right source when it's sure, and suggests one when it isn't
 - **Source-aware cleaning**: Each input mode has a specialized normalizer
 - **Destination-aware formatting**: Output is styled for the target app (inline CSS for email clients, WhatsApp-native formatting, clean Markdown)
 - **Font/size overrides**: Customize font family and size for Word, Outlook, and Gmail output
