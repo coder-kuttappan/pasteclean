@@ -150,3 +150,16 @@ test('edits to the preview are what gets copied', async () => {
     await page.keyboard.type(' there');
     assert.match(await page.evaluate(() => formattedHTML), /Hello there/);
 });
+
+test('starts on Word, steps aside for Word text, then comes back', async () => {
+    assert.equal(await page.evaluate(() => currentOutputMode), 'word');
+    const fromWord = await paste('Hi', WORD);
+    assert.deepEqual([fromWord.mode, fromWord.out], ['word', 'outlook']);
+    const fromGmail = await paste('x', GMAIL);
+    assert.deepEqual([fromGmail.mode, fromGmail.out], ['gmail', 'word']);
+});
+test('remembers the last destination on the next visit', async () => {
+    await page.click('#out-whatsapp');
+    await page.reload();
+    assert.equal(await page.evaluate(() => currentOutputMode), 'whatsapp');
+});

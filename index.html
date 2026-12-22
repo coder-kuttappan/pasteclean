@@ -107,6 +107,8 @@
         .bubble path { fill: var(--paper); stroke: var(--line); stroke-width: 3; }
 
         footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; font-size: 14px; color: var(--soft); padding: 0 2px; }
+        .source { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
+        .source svg { width: 17px; height: 17px; }
         #paste-counter { font-variant-numeric: tabular-nums; }
 
         @media (max-width: 1080px) and (min-width: 861px) { .kuttappan img { width: 56px; height: 56px; } #btn-copy { min-width: 0; } .bubble { font-size: 14px; } }
@@ -264,6 +266,7 @@
     <div id="stats" hidden><span id="stat-mode"></span><span id="stat-changes"></span></div>
     <footer>
         <span>Built by <a href="https://coderkuttappan.com">Coder Kuttappan</a></span>
+        <a class="source" href="https://github.com/coder-kuttappan/pasteclean"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57l-.02-2.04c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22l-.01 3.29c0 .32.21.69.82.57A12 12 0 0 0 12 .3"/></svg> Source on GitHub</a>
         <span id="paste-counter"></span>
     </footer>
 </div>
@@ -309,7 +312,12 @@ const OUTPUT_LABELS = {
 // ============================================================================
 
 let currentInputMode = 'general';
-let currentOutputMode = 'markdown';
+// Start with the destination this person used last, or Word the first time
+const FALLBACK_OUTPUTS = ['word', 'outlook', 'gmail', 'markdown', 'whatsapp'];
+let preferredOutput = localStorage.getItem('pasteclean-destination');
+if (!FALLBACK_OUTPUTS.includes(preferredOutput)) preferredOutput = 'word';
+let destinationPicked = false; // true once they pick one during this visit
+let currentOutputMode = preferredOutput;
 let pastedHTML = '';
 let pastedPlain = '';
 let intermediateMarkdown = '';
@@ -370,8 +378,13 @@ function setInputMode(mode, { automatic = false } = {}) {
     runPipeline();
 }
 
-function setOutputMode(mode) {
+function setOutputMode(mode, { automatic = false } = {}) {
     currentOutputMode = mode;
+    if (!automatic) {
+        destinationPicked = true;
+        preferredOutput = mode;
+        localStorage.setItem('pasteclean-destination', mode);
+    }
 
     // Style ALL tabs including hidden ones — so when a hidden tab is later
     // unhidden (constraint change), it doesn't still have tab-active styling
@@ -651,23 +664,10 @@ function remarkOnPaste() {
 
 function applyOutputConstraints() {
     const conflicts = INPUT_OUTPUT_CONFLICTS[currentInputMode] || [];
-    let needSwitch = false;
+    OUTPUT_MODES.forEach(m => document.getElementById(`out-${m}`).classList.toggle('hidden', conflicts.includes(m)));
 
-    OUTPUT_MODES.forEach(m => {
-        const el = document.getElementById(`out-${m}`);
-        if (conflicts.includes(m)) {
-            el.classList.add('hidden');
-            if (currentOutputMode === m) needSwitch = true;
-        } else {
-            el.classList.remove('hidden');
-        }
-    });
-
-    if (needSwitch) {
-        // Find first visible output mode
-        const firstVisible = OUTPUT_MODES.find(m => !conflicts.includes(m));
-        setOutputMode(firstVisible || 'markdown');
-    }
+    const target = [preferredOutput, ...FALLBACK_OUTPUTS].find(m => !conflicts.includes(m));
+    if (target !== currentOutputMode) setOutputMode(target, { automatic: true });
 }
 
 // ============================================================================
@@ -705,7 +705,7 @@ function autoSwitchSource() {
     const detected = detectSource(pastedHTML, pastedPlain);
     const target = detected && isSureSource(detected, pastedHTML, pastedPlain) ? detected : 'general';
     if (target === currentInputMode) return false;
-    if ((INPUT_OUTPUT_CONFLICTS[target] || []).includes(currentOutputMode)) return false;
+    if (destinationPicked && (INPUT_OUTPUT_CONFLICTS[target] || []).includes(currentOutputMode)) return false;
 
     setInputMode(target, { automatic: true });
     return true;
@@ -2098,6 +2098,7 @@ document.getElementById('output-html').addEventListener('input', (e) => {
     formattedOutput = e.target.innerText;
 });
 
+setOutputMode(currentOutputMode, { automatic: true });
 applyOutputConstraints();
 updateThemeIcons();
 updateBench();
