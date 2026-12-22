@@ -514,16 +514,19 @@ function looksLikeEmailHtml(html) {
 // INPUT NORMALIZERS
 // ============================================================================
 
-function normalizeGeneral(text) {
+// keepBreaks: keep Markdown hard breaks (two trailing spaces) that came from a
+// real <br>, so From/Sent/To/Subject lines don't run together in HTML output.
+function normalizeGeneral(text, { keepBreaks = false } = {}) {
     let r = text;
     r = fixMojibake(r);
     r = r.replace(/[\u200B\u200C\u200D\uFEFF]/g, '');
     r = r.replace(/\u00A0/g, ' ');
-    r = r.split('\n').map(line => {
-        const m = line.match(/^(\s*)(.*)/);
-        return m[1] + m[2].replace(/ {2,}/g, ' ');
+    r = r.split('\n').map((line, i, all) => {
+        const [, indent, content] = line.match(/^(\s*)(.*)/);
+        const isBreak = keepBreaks && / {2,}$/.test(line) && content.trim()
+            && /[^\s>]/.test(all[i + 1] || '');
+        return (indent + content.replace(/ {2,}/g, ' ')).trimEnd() + (isBreak ? '  ' : '');
     }).join('\n');
-    r = r.split('\n').map(l => l.trimEnd()).join('\n');
     r = r.replace(/\n{3,}/g, '\n\n');
     return r.trim();
 }
@@ -531,7 +534,7 @@ function normalizeGeneral(text) {
 function normalizeHtmlGeneral(html) {
     const cleaned = cleanEmailHtml(html);
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
 }
 
 function cleanEmailHtml(html) {
@@ -560,6 +563,9 @@ function cleanEmailHtml(html) {
     });
     doc.querySelectorAll('[hidden]').forEach(el => el.remove());
 
+    // Must run before inline styles are stripped: the border is the only marker
+    convertQuoteBorders(doc);
+
     // Unwrap layout tables (role=presentation, single-column, or width-constrained email wrappers)
     unwrapLayoutTables(doc);
 
@@ -585,6 +591,32 @@ function cleanEmailHtml(html) {
     });
 
     return doc.body.innerHTML;
+}
+
+// Outlook marks quoted replies with borders, not <blockquote>: a line down the
+// left of the quoted text, or a line above the From/Sent/To/Subject block.
+function convertQuoteBorders(doc) {
+    const hasBorder = (el, side) => {
+        const style = el.style[`border${side}Style`];
+        return !!style && !['none', 'hidden', 'initial'].includes(style)
+            && parseFloat(el.style[`border${side}Width`]) !== 0;
+    };
+
+    // Reverse order so nested quotes are converted before their parents
+    Array.from(doc.querySelectorAll('div[style]')).reverse().forEach(div => {
+        if (!div.textContent.trim()) return;
+        const left = hasBorder(div, 'Left');
+        const top = hasBorder(div, 'Top');
+        if (hasBorder(div, 'Right') || hasBorder(div, 'Bottom')) return;
+
+        if (left && !top) {
+            const quote = doc.createElement('blockquote');
+            while (div.firstChild) quote.appendChild(div.firstChild);
+            div.replaceWith(quote);
+        } else if (top && !left) {
+            div.before(doc.createElement('hr'));
+        }
+    });
 }
 
 function unwrapLayoutTables(doc) {
@@ -689,7 +721,7 @@ function normalizeMSO(html, source) {
     // Safe for actual MSO content (only removes non-content elements)
     const cleaned = cleanEmailHtml(doc.body.innerHTML);
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
 }
 
 function convertMsoListsToReal(doc, listParas) {
@@ -739,7 +771,7 @@ function normalizeGmail(html) {
     const cleaned = cleanEmailHtml(doc.body.innerHTML);
 
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
 }
 
 function normalizePDF(text, opts = {}) {
@@ -1207,6 +1239,7 @@ function htmlToMarkdown(html) {
         codeBlockStyle: 'fenced',
         bulletListMarker: '-',
         emDelimiter: '*',
+        hr: '---',
     });
 
     if (typeof turndownPluginGfm !== 'undefined') {
