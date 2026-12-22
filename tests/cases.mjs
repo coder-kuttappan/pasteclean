@@ -28,6 +28,8 @@ export const CASES = [
         expect: { inOrder: ['Plan for the launch', 'Venue', 'Book the hall in Indiranagar', 'Confirm the projector', 'Arrange parking', 'Catering', 'Kiran'], absent: ['·'], depth: 3, mode: 'outlook' }, },
     { name: 'Outlook numbered list split by a paragraph', html: mso(P('Steps:') + msoLi(1, 1, 'Open the portal', true) + msoLi(1, 2, 'Download the form', true) + P('Note: the form changed last week.') + msoLi(1, 3, 'Sign and upload it', true) + msoLi(1, 4, 'Email the receipt', true)),
         expect: { inOrder: ['Open the portal', 'Download the form', 'Note: the form changed last week.', 'Sign and upload it', 'Email the receipt'], absent: ['1.Open', '3.Sign'], mode: 'outlook' }, },
+    { name: 'Outlook list paragraphs whose first word ends in a full stop', html: mso(P('Replies from the team:') + `<p class=MsoListParagraph>Yes. We agree with this.<o:p></o:p></p><p class=MsoListParagraph>Dr. Rao will attend.<o:p></o:p></p><p class=MsoListParagraph>2. The second point stays numbered.<o:p></o:p></p>`),
+        expect: { inOrder: ['Yes. We agree with this.', 'Dr. Rao will attend.', 'The second point stays numbered.'], absent: ['2. 2.'] } },
     { name: 'Outlook mixed list levels', html: mso(msoLi(1, 1, 'Phase one', true) + msoLi(2, 1, 'Collect data') + msoLi(2, 2, 'Clean data') + msoLi(1, 2, 'Phase two', true) + msoLi(2, 1, 'Model')),
         expect: { inOrder: ['Phase one', 'Collect data', 'Clean data', 'Phase two', 'Model'], depth: 2 }, },
     { name: 'Outlook inline replies in colour', html: mso(P('Answers inline in red below.') + P('Regards, Anil') + header('Divya Rao', 'Anil Kumar', 'Budget questions') + P('Anil, three questions:') +
