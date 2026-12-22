@@ -1172,6 +1172,10 @@ function prepareDataTable(table) {
             cell.removeAttribute('colspan');
             cell.removeAttribute('rowspan');
             cell.querySelectorAll('br').forEach(br => br.replaceWith(' '));
+            // A | in a cell would split it in two: hold it as a stand-in, and
+            // htmlToMarkdown writes it back escaped
+            const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) walker.currentNode.nodeValue = walker.currentNode.nodeValue.replace(/\|/g, '\uE07C');
             cell.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6').forEach(block => block.append(' '));
             cell.querySelectorAll('p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote').forEach(block => block.replaceWith(...block.childNodes));
         });
@@ -1845,7 +1849,7 @@ function htmlToMarkdown(html) {
         },
     });
 
-    return td.turndown(html);
+    return td.turndown(html).replace(/\uE07C/g, '\\|');
 }
 
 function countChanges(original, cleaned) {
