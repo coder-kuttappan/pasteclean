@@ -92,3 +92,9 @@ test('ordinary paragraphs gain no trailing spaces', async () => {
     const r = await paste(wrap(p('One.&nbsp;&nbsp;') + p('Two.')));
     assert.equal(r.md, 'One.\n\nTwo.');
 });
+
+test('text between two lists stays between them', async () => {
+    const li = t => `<p class="MsoListParagraph">· ${t}</p>`;
+    const r = await paste(wrap(li('A') + li('B') + p('Middle.') + li('C')));
+    assert.equal(r.md.replace(/- +/g, '- '), '- A\n- B\n\nMiddle.\n\n- C');
+});

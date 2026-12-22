@@ -726,7 +726,6 @@ function normalizeMSO(html, source) {
 
 function convertMsoListsToReal(doc, listParas) {
     let currentList = null;
-    let lastParent = null;
 
     listParas.forEach(para => {
         const text = para.textContent.trim();
@@ -734,10 +733,10 @@ function convertMsoListsToReal(doc, listParas) {
         const listTag = isNumbered ? 'ol' : 'ul';
 
         const parent = para.parentNode;
-        if (!currentList || lastParent !== parent || currentList.tagName.toLowerCase() !== listTag) {
+        // Only join the list directly above; otherwise text between lists is reordered
+        if (!currentList || currentList.nextElementSibling !== para || currentList.tagName.toLowerCase() !== listTag) {
             currentList = doc.createElement(listTag);
             parent.insertBefore(currentList, para);
-            lastParent = parent;
         }
 
         const li = doc.createElement('li');
