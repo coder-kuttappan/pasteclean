@@ -958,6 +958,38 @@ function normalizeGeneral(text, { keepBreaks = false } = {}) {
     return r.trim();
 }
 
+// Plain text with no HTML: a single line break would be lost in Outlook,
+// Gmail and Word, so "Ship to: / Asha Menon / 12 Lake Road" ran into one
+// line. Keep each break, except in hard-wrapped prose: a paragraph whose lines
+// are mostly long, with at least one stopping mid-sentence, flows into one. Code between ``` fences is left
+// exactly as it is, since trailing spaces can break a pasted command.
+function normalizePlain(text) {
+    const lines = normalizeGeneral(text).split('\n');
+    const special = l => /^\s*([-*+]\s|[>|]|\d+[.)]\s)/.test(l);
+    const out = [];
+    let para = [];
+    const flush = () => {
+        const body = para.slice(0, -1);
+        // Wrapped: most lines long, and at least one stops mid-sentence
+        const wrapped = para.length > 1 && body.filter(l => l.length >= 50).length * 2 >= body.length
+            && body.some(l => !/[.!?:;]$/.test(l.trim()));
+        para.forEach((line, i) => {
+            const next = para[i + 1];
+            out.push(!wrapped && next !== undefined && !special(line) && !special(next) ? line + '  ' : line);
+        });
+        para = [];
+    };
+    let inCode = false;
+    for (const line of lines) {
+        if (/^\s*```/.test(line)) { flush(); inCode = !inCode; out.push(line); continue; }
+        if (inCode) { out.push(line); continue; }
+        if (!line.trim()) { flush(); out.push(line); continue; }
+        para.push(line);
+    }
+    flush();
+    return out.join('\n');
+}
+
 function normalizeHtmlGeneral(html) {
     const cleaned = cleanEmailHtml(html);
     const md = htmlToMarkdown(cleaned);
@@ -971,6 +1003,29 @@ function isZeroSize(el) {
 
 function cleanEmailHtml(html) {
     let doc = new DOMParser().parseFromString(html, 'text/html');
+
+    // Google Docs wraps the whole copy in <b style="font-weight:normal">, which
+    // became a stray ** line above and below, and marks bold and italic with
+    // styles only, which are stripped below
+    doc.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
+    if (/docs-internal-guid/.test(html)) {
+        doc.querySelectorAll('span[style]').forEach(span => {
+            const bold = /font-weight\s*:\s*(bold|[6-9]00)/i.test(span.style.cssText);
+            const italic = /font-style\s*:\s*italic/i.test(span.style.cssText);
+            if (!span.textContent.trim() || !(bold || italic)) return;
+            let inner = doc.createDocumentFragment();
+            inner.append(...span.childNodes);
+            if (italic) { const em = doc.createElement('em'); em.append(inner); inner = em; }
+            if (bold) { const strong = doc.createElement('strong'); strong.append(inner); inner = strong; }
+            span.append(inner);
+        });
+    }
+    // A list nested as a sibling of its parent item (Google Docs does this)
+    // belongs inside that item, or it reads as one flat list
+    doc.querySelectorAll('ul > ul, ul > ol, ol > ol, ol > ul').forEach(list => {
+        const item = list.previousElementSibling;
+        if (item?.tagName === 'LI') item.append(list);
+    });
 
     // Remove script, style, head elements
     doc.querySelectorAll('script, style, head, link, meta').forEach(el => el.remove());
@@ -2110,17 +2165,17 @@ function runPipeline() {
         case 'outlook':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'outlook')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'word':
             intermediateMarkdown = pastedHTML
                 ? normalizeMSO(pastedHTML, 'word')
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'gmail':
             intermediateMarkdown = pastedHTML
                 ? normalizeGmail(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
             break;
         case 'pdf':
             if (pastedHTML && hasSignificantHtml(pastedHTML)) {
@@ -2144,7 +2199,7 @@ function runPipeline() {
         default:
             intermediateMarkdown = (pastedHTML && hasSignificantHtml(pastedHTML))
                 ? normalizeHtmlGeneral(pastedHTML)
-                : normalizeGeneral(plain);
+                : normalizePlain(plain);
     }
 
     usedPlainFallback = false;
@@ -2152,7 +2207,7 @@ function runPipeline() {
     if (pastedHTML && ['general', 'gmail', 'outlook', 'word', 'pdf'].includes(currentInputMode)) {
         const letters = t => (t.match(/[\p{L}\p{N}]/gu) || []).length;
         if (letters(intermediateMarkdown) < letters(plain) / 3) {
-            intermediateMarkdown = normalizeGeneral(plain);
+            intermediateMarkdown = normalizePlain(plain);
             usedPlainFallback = true;
         }
     }
