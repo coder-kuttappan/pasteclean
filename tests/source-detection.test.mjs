@@ -39,7 +39,7 @@ test('Gmail thread switches the source by itself', async () => {
     const r = await paste('x', GMAIL);
     assert.equal(r.mode, 'gmail');
     assert.equal(r.line, 'Detected: Gmail');
-    assert.match(r.remark, /hidden formatting/);
+    assert.match(r.remark, /\d bits?/);
 });
 test('Gmail message with no Gmail class names', async () => {
     assert.equal((await paste('Hello there', GMAIL_PLAIN)).mode, 'gmail');

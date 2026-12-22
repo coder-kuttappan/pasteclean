@@ -321,6 +321,7 @@ let sourceIsAutomatic = true; // false once the user picks a source themselves
 let bannerTimer = null;
 let whatsAppNames = null; // null = only when several people are talking
 let usedPlainFallback = false;
+let copyCount = 0;
 
 // ============================================================================
 // THEME
@@ -425,7 +426,7 @@ function updateBench() {
     else if (currentInputMode === 'general') line.replaceChildren('No particular app detected.');
     else line.replaceChildren('Detected: ', label);
 
-    say(filled ? remarkOnPaste() : "Go on, paste it. I've seen worse.");
+    say(filled ? remarkOnPaste() : pickRemark(REMARKS.empty, getPasteStats().pastes || 0));
 }
 
 function say(text) {
@@ -438,22 +439,214 @@ function say(text) {
     bubble.classList.add('pop');
 }
 
-// Kuttappan only says things that are true of this paste
+// ============================================================================
+// KUTTAPPAN'S REMARKS
+// To add a line, add it to a list. {junk} becomes "28 bits of hidden formatting",
+// {n} becomes "28 bits" and {app} the destination. Every line must be true of the
+// paste it appears for, and the joke is always on the app, never on the user.
+// ============================================================================
+
+const REMARKS = {
+    empty: [
+        "Go on, paste it. I've seen worse.",
+        "Empty. My favourite kind of document.",
+        "Paste something. I got dressed for this.",
+        "Waiting. Unlike Outlook, I do it quietly.",
+        "Bring me your worst email.",
+    ],
+    beyondSaving: ["That formatting was beyond saving. I kept the words."],
+
+    outlook: {
+        none: [
+            "Outlook, but strangely polite today.",
+            "Outlook sent no junk. Screenshot this.",
+            "Clean text from Outlook. I'm as surprised as you are.",
+        ],
+        few: [
+            "Only {junk}. Outlook must be unwell.",
+            "Outlook again, but just {n} of junk. It's trying.",
+            "{junk}. For Outlook, that's a day off.",
+            "Threw out {n} of junk. Barely had to stand up.",
+        ],
+        some: [
+            "Outlook again. I threw out {junk}.",
+            "Outlook packed {junk}. I unpacked it.",
+            "{junk}, courtesy of Outlook. Nobody asked for it.",
+            "Swept up {n} of junk. Same time tomorrow, Outlook?",
+            "Outlook hid {n} of junk in here. It didn't hide it well.",
+        ],
+        lots: [
+            "{junk}. In one email. I need to sit down.",
+            "Outlook, we need to talk. {junk}.",
+            "I threw out {junk}. There was an email under it.",
+            "{n} of junk. This isn't formatting, it's hoarding.",
+        ],
+    },
+    outlookQuotes: [
+        "Outlook again. I threw out {junk} and kept the quoted replies.",
+        "{n} of junk out, quoted replies still in. You're welcome.",
+        "Threw out {junk}. The quoted replies survived, for evidence.",
+        "The junk is gone: {n} of it. The quotes stayed, so everyone can still say 'as per my last email'.",
+    ],
+    word: {
+        none: [
+            "Word, but strangely polite today.",
+            "Word sent only words. Finally, truth in naming.",
+            "No junk from Word. Something is wrong.",
+        ],
+        few: [
+            "Word slipped in {junk}. Gone.",
+            "Just {n} of junk. Word is holding back.",
+            "{junk}. For Word, that's minimalism.",
+            "Removed {n} of junk. Light work.",
+        ],
+        some: [
+            "Word sent {junk} along for the ride. Gone.",
+            "You copied text. Word also sent {junk}.",
+            "{junk}. Word can't help itself.",
+            "Word had {n} of extra opinions. I removed them all.",
+        ],
+        lots: [
+            "{junk}. Word wrote more than you did.",
+            "I removed {junk}. Word will be hearing from me.",
+            "{n} of junk. Word treats copy-paste like a house move.",
+            "{junk}. Clippy would be proud.",
+        ],
+    },
+    gmail: {
+        none: [
+            "Gmail, and hardly a mess. Good day.",
+            "Nothing to throw out. Well done, Gmail.",
+            "Clean. Gmail wants a promotion.",
+        ],
+        few: [
+            "Only {junk}. Gmail behaved.",
+            "{n} of junk out. Gmail barely tried.",
+            "Threw out {junk}. I've had harder Mondays.",
+            "{junk}. Gone before you noticed.",
+        ],
+        some: [
+            "{junk} in one Gmail message. Gone.",
+            "Gmail looks tidy. It was hiding {junk}.",
+            "Threw out {junk}. Gmail swears it's Outlook's fault.",
+            "{n} of junk removed. Gmail, I expected better.",
+        ],
+        lots: [
+            "{junk}. Gmail, what happened to you?",
+            "I threw out {junk}. Was that an email or a novel?",
+            "{n} of junk. Gmail has been spending time with Outlook.",
+            "{junk}. Somewhere in there was a message.",
+        ],
+    },
+    general: {
+        none: [
+            "Nothing strange in there. Suspicious.",
+            "Already clean. You didn't need me, but stay.",
+            "No junk at all. Who raised this text?",
+            "Clean. I'm taking credit anyway.",
+        ],
+        few: [
+            "Don't know who sent this, but I threw out {junk}.",
+            "Origin unknown. {n} of junk, also gone.",
+            "{junk}. No name on it, so I binned it.",
+            "Threw out {n} of junk. No questions asked.",
+        ],
+        some: [
+            "I threw out {junk}. Nobody is claiming it.",
+            "{junk}, from an app that didn't leave its name.",
+            "Mystery text with {n} of junk. Case closed.",
+            "Removed {junk}. Whoever made this was having fun.",
+        ],
+        lots: [
+            "{junk}. Whoever built this owes me tea.",
+            "I threw out {junk}. Where did you find this?",
+            "{n} of junk. This text has seen things.",
+            "{junk}. I'd like to speak to the app's manager.",
+        ],
+    },
+
+    whatsapp: [
+        "WhatsApp. At least nobody sent a good morning flower.",
+        "WhatsApp text, dressed for the office.",
+        "Tidied up. The family group will never know.",
+        "Straight from WhatsApp, minus the blue ticks.",
+    ],
+    whatsappNoTimes: [
+        "Times removed. Nobody needs to know you replied at 2 am.",
+        "Times removed. 'Just saw this' is safe again.",
+        "I took the times out. What happens at 1:47 am stays there.",
+        "No times. Now everyone replied promptly.",
+    ],
+    whatsappTimes: [
+        "Kept the times. Someone is building a case.",
+        "Times included. This is evidence now.",
+        "Times stay. I hope you know a good lawyer.",
+        "Kept the times. Somebody is getting a screenshot.",
+    ],
+    pdf: [
+        "PDFs break lines for sport. I joined what I could, so check it.",
+        "It's a PDF, so I guessed a little. Please look it over.",
+        "PDFs were made for printing, not for joy. Give it a quick read.",
+        "I put the paragraphs back together. Count the pieces.",
+    ],
+    excel: [
+        "It came in as a table. It leaves as a table.",
+        "Still a table. I know my limits.",
+        "Rows and columns, all accounted for.",
+        "A table. Somewhere, a pivot is being planned.",
+    ],
+    markdown: [
+        "Markdown. Finally, someone organised.",
+        "Markdown. We could have been friends in college.",
+        "Hashes and stars, all in order. Respect.",
+        "Markdown in. A pleasure doing business.",
+    ],
+
+    copied: [
+        "Copied. Quick, before {app} changes its mind.",
+        "Copied. What {app} does next is not my fault.",
+        "Copied. Go in confidently. {app} can smell fear.",
+        "Copied for {app}. Tell it I said hello.",
+        "Copied. My work here is done, and so is yours.",
+    ],
+    copiedMarkdown: [
+        "Copied. Off you go.",
+        "Copied. Clean as a whistle.",
+        "Copied. No strings attached, just characters.",
+        "Copied. My work here is done, and so is yours.",
+    ],
+};
+
+// Takes turns through a list instead of picking at random, so lines don't repeat
+function pickRemark(lines, turn) {
+    return lines[turn % lines.length];
+}
+
+function junkLevel(junk) {
+    if (junk === 0) return 'none';
+    return junk < 15 ? 'few' : junk < 100 ? 'some' : 'lots';
+}
+
 function remarkOnPaste() {
-    if (usedPlainFallback) return 'That formatting was beyond saving. I kept the words.';
     const junk = (pastedHTML.match(/\sstyle=|\sclass=|<o:p>/gi) || []).length;
-    const bits = `${junk.toLocaleString()} bit${junk === 1 ? '' : 's'} of hidden formatting`;
-    const quotes = /^>/m.test(intermediateMarkdown);
-    switch (currentInputMode) {
-        case 'outlook': return junk ? `Outlook again. I threw out ${bits}${quotes ? ' and kept the quoted replies' : ''}.` : 'Outlook, but strangely polite today.';
-        case 'word': return junk ? `Word sent ${bits} along for the ride. Gone.` : 'Word, but strangely polite today.';
-        case 'gmail': return junk ? `${bits[0].toUpperCase() + bits.slice(1)} in one Gmail message. Gone.` : 'Gmail, and hardly a mess. Good day.';
-        case 'whatsapp': return document.getElementById('keep-times').checked ? 'Kept the times. Someone is building a case.' : "Times removed. Nobody needs to know you replied at 2 am.";
-        case 'pdf': return 'PDFs break lines for sport. I joined what I could, so check it.';
-        case 'excel': return 'It came in as a table. It leaves as a table.';
-        case 'markdown': return 'Markdown. Finally, someone organised.';
-        default: return junk ? `Don't know who sent this, but I threw out ${bits}.` : 'Nothing strange in there. Suspicious.';
+    const level = junkLevel(junk);
+
+    let lines = REMARKS[currentInputMode];
+    if (usedPlainFallback) {
+        lines = REMARKS.beyondSaving;
+    } else if (currentInputMode === 'whatsapp') {
+        const hasTimes = WHATSAPP_PREFIX.test(cleanWhatsAppChars(document.getElementById('input').value).trimStart());
+        if (hasTimes) lines = document.getElementById('keep-times').checked ? REMARKS.whatsappTimes : REMARKS.whatsappNoTimes;
+    } else if (currentInputMode === 'outlook' && level === 'some' && /^>/m.test(intermediateMarkdown)) {
+        lines = REMARKS.outlookQuotes;
+    } else if (!Array.isArray(lines)) {
+        lines = lines[level];
     }
+
+    const n = `${junk.toLocaleString()} bit${junk === 1 ? '' : 's'}`;
+    return pickRemark(lines, getPasteStats().pastes || 0)
+        .replace('{junk}', `${n} of hidden formatting`)
+        .replace('{n}', n);
 }
 
 function applyOutputConstraints() {
@@ -1813,7 +2006,9 @@ async function copyOutput() {
 function showCopyFeedback(message) {
     const btn = document.getElementById('btn-copy');
     btn.textContent = message;
-    say(currentOutputMode === 'markdown' ? 'Copied. Off you go.' : `Copied. Quick, before ${OUTPUT_LABELS[currentOutputMode]} changes its mind.`);
+    copyCount++;
+    const lines = currentOutputMode === 'markdown' ? REMARKS.copiedMarkdown : REMARKS.copied;
+    say(pickRemark(lines, copyCount + (getPasteStats().pastes || 0)).replace('{app}', OUTPUT_LABELS[currentOutputMode]));
     clearTimeout(showCopyFeedback.timer);
     showCopyFeedback.timer = setTimeout(() => { btn.textContent = copyLabel(); }, 1500);
 }
