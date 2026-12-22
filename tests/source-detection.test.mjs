@@ -25,6 +25,8 @@ const paste = (plain, html = '') => page.evaluate(async ([plain, html]) => {
     const banner = document.getElementById('suggestion-banner');
     return {
         mode: currentInputMode, out: currentOutputMode, md: intermediateMarkdown,
+        line: document.getElementById('source-line').textContent,
+        remark: document.getElementById('remark').textContent,
         banner: banner.classList.contains('hidden') ? null : document.getElementById('suggestion-text').textContent,
     };
 }, [plain, html]);
@@ -36,7 +38,8 @@ const WORD = '<html xmlns:o="urn:schemas-microsoft-com:office:office"><meta name
 test('Gmail thread switches the source by itself', async () => {
     const r = await paste('x', GMAIL);
     assert.equal(r.mode, 'gmail');
-    assert.equal(r.banner, 'Detected Gmail text.');
+    assert.equal(r.line, 'Detected: Gmail');
+    assert.match(r.remark, /\d bits?/);
 });
 test('Gmail message with no Gmail class names', async () => {
     assert.equal((await paste('Hello there', GMAIL_PLAIN)).mode, 'gmail');
@@ -46,9 +49,9 @@ test('follows each new paste, back to General when unknown', async () => {
     assert.equal((await paste('Hi', WORD)).mode, 'word');
     assert.equal((await paste('Just a sentence.')).mode, 'general');
 });
-test('"Use General instead" sticks', async () => {
+test('choosing General by hand sticks', async () => {
     await paste('x', GMAIL);
-    await page.click('#suggestion-accept');
+    await page.click('#in-general');
     const r = await paste('x', GMAIL);
     assert.equal(r.mode, 'general');
     assert.equal(r.banner, 'This looks like Gmail text.');
@@ -120,4 +123,43 @@ test('text inside a zero-size wrapper is kept, hidden text is not', async () => 
 test('falls back to the plain text rather than showing nothing', async () => {
     const r = await paste('This text must not vanish', '<div style="display:none"><p>This text</p><p>must not vanish</p><br><b>x</b></div>');
     assert.match(r.md, /must not vanish/);
+});
+
+test('Gmail signature is removed, or kept on request', async () => {
+    const html = GMAIL + '<div class="m_-1gmail_signature">Asha, Manager</div>';
+    assert.doesNotMatch((await paste('x', html)).md, /Manager/);
+    await page.click('#keep-signature');
+    assert.match(await page.evaluate(() => intermediateMarkdown), /Manager/);
+});
+test('WhatsApp names and times are optional', async () => {
+    await paste('[10:32, 22/12/2026] Asha: One\n[10:33, 22/12/2026] Ravi: Two');
+    const md = () => page.evaluate(() => intermediateMarkdown);
+    assert.equal(await page.isChecked('#keep-names'), true);
+    await page.click('#keep-times');
+    assert.equal(await md(), '**Asha** (10:32, 22/12/2026): One\n\n**Ravi** (10:33, 22/12/2026): Two');
+    await page.click('#keep-names');
+    assert.equal(await md(), '10:32, 22/12/2026: One\n\n10:33, 22/12/2026: Two');
+    await page.click('#keep-times');
+    assert.equal(await md(), 'One\n\nTwo');
+});
+test('edits to the preview are what gets copied', async () => {
+    await page.click('#out-word');
+    await paste('Hello');
+    await page.click('#output-html p');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' there');
+    assert.match(await page.evaluate(() => formattedHTML), /Hello there/);
+});
+
+test('starts on Word, steps aside for Word text, then comes back', async () => {
+    assert.equal(await page.evaluate(() => currentOutputMode), 'word');
+    const fromWord = await paste('Hi', WORD);
+    assert.deepEqual([fromWord.mode, fromWord.out], ['word', 'outlook']);
+    const fromGmail = await paste('x', GMAIL);
+    assert.deepEqual([fromGmail.mode, fromGmail.out], ['gmail', 'word']);
+});
+test('remembers the last destination on the next visit', async () => {
+    await page.click('#out-whatsapp');
+    await page.reload();
+    assert.equal(await page.evaluate(() => currentOutputMode), 'whatsapp');
 });

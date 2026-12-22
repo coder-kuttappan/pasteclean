@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!-- The browser enforces this: apart from the visit counter, the page can't load from or
+         send to any other site. That includes pictures inside pasted emails. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://coderkuttappan.goatcounter.com; connect-src https://coderkuttappan.goatcounter.com; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Paste Clean — Fix What You Paste</title>
     <meta name="description" content="Smart paste cleaner. Pick where you copied from, where you're pasting to — get perfectly cleaned text. Word, Gmail, Outlook, Excel, WhatsApp.">
@@ -18,10 +21,9 @@
     <meta name="twitter:description" content="Smart paste cleaner. Copy from anywhere, paste into the format you need.">
     <link rel="canonical" href="https://pasteclean.coderkuttappan.com">
     <meta name="google-site-verification" content="eNmP6IuKCpaQO_ytAbOWf5EhNzWJUzBv61nENES2N0s" />
-    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/turndown@7.2.2/dist/turndown.js" integrity="sha384-y1uQowoOYeryxQzS1ggrU/3yu31Fcejfc70pzL+TsVoVINnG7UC6g7ch3kdvfiJF" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js" integrity="sha384-2TroN1N6OfLQ+K4qttptnIfMREzUlMa3hW/nZqDZXv7Sm9BkESfGEupDEqCbzyRl" crossorigin="anonymous"></script>
+    <script src="lib/marked-15.0.12.min.js"></script>
+    <script src="lib/turndown-7.2.2.js"></script>
+    <script src="lib/turndown-plugin-gfm-1.0.2.js"></script>
     <script>
         // Apply theme before paint to prevent flash
         (function() {
@@ -31,45 +33,141 @@
                 document.documentElement.classList.add('dark');
             }
         })();
-
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        accent: '#6c63ff',
-                        accentHover: '#7b73ff',
-                    }
-                }
-            }
-        }
     </script>
     <style>
-        * { box-sizing: border-box; }
-        textarea { resize: none; }
-        textarea:focus, button:focus { outline: none; }
-        .tab-active { background: #6c63ff; color: white; }
-
-        /* Light theme tabs */
-        .tab-inactive { background: #f3f4f6; color: #6b7280; }
-        .tab-inactive:hover { background: #e5e7eb; color: #374151; }
-        /* Dark theme tabs */
-        html.dark .tab-inactive { background: #1f2937; color: #9ca3af; }
-        html.dark .tab-inactive:hover { background: #374151; color: #e5e7eb; }
-
-        .copy-flash { animation: flash 0.6s ease-out; }
-        @keyframes flash { 0% { background: #6c63ff; } 100% { background: transparent; } }
-        ::selection { background: #6c63ff44; }
-        @keyframes slideDown {
-            from { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-bottom: 0; }
-            to { opacity: 1; max-height: 60px; padding-top: 0.5rem; padding-bottom: 0.5rem; margin-bottom: 0.75rem; }
+        @font-face { font-family: 'Anek Latin'; src: url(fonts/anek-latin.woff2) format('woff2'); font-weight: 400 800; font-stretch: 75% 125%; font-display: swap; }
+        :root {
+            --edge: #e63a2e; --paper: #fbfbf7; --panel: #fff; --ink: #151515; --line: #151515;
+            --yellow: #ffd400; --name: #b01d17; --dots: rgba(21,21,21,.13); --soft: #5a564e; --hover: #efede4;
+            --on-ink: #ffd400; --focus: #1d4ed8; color-scheme: light;
         }
-        @keyframes slideUp {
-            from { opacity: 1; max-height: 60px; }
-            to { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-bottom: 0; }
+        html.dark {
+            --edge: #3a0f0c; --paper: #34302b; --panel: #272522; --ink: #f3efe6; --line: #000;
+            --yellow: #e2b400; --name: #8a130e; --dots: rgba(21,21,21,.08); --soft: #bdb6a8; --hover: #3b3731;
+            --focus: #8ab4ff; color-scheme: dark;
         }
-        .banner-enter { animation: slideDown 0.3s ease-out forwards; overflow: hidden; }
-        .banner-exit { animation: slideUp 0.2s ease-in forwards; overflow: hidden; }
+        * { box-sizing: border-box; margin: 0; }
+        .hidden { display: none !important; }
+        body { background: var(--paper); color: var(--ink); border: 10px solid var(--edge); min-height: 100vh; padding: 14px; font: 400 15.5px/1.5 'Anek Latin', 'Helvetica Neue', Arial, sans-serif; }
+        .page { max-width: 1240px; margin: 0 auto; display: grid; gap: 14px; }
+        button, select, textarea, input { font: inherit; color: inherit; }
+        button, select, label { cursor: pointer; }
+        a { color: inherit; text-underline-offset: 3px; }
+        :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+        ::selection { background: var(--yellow); color: #151515; }
+
+        header { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; padding: 12px 18px; border: 4px solid var(--line); color: #151515; background: var(--yellow) radial-gradient(var(--dots) 1.5px, transparent 1.7px) 0 0 / 10px 10px; }
+        h1 { font-size: 38px; font-weight: 800; font-stretch: 125%; line-height: 1; letter-spacing: -.02em; text-transform: uppercase; }
+        h1 span { color: var(--name); }
+        header p { flex: 1 1 280px; font-size: 16.5px; font-weight: 600; line-height: 1.35; }
+        #theme-toggle { width: 44px; height: 44px; display: grid; place-items: center; background: var(--yellow); border: 3px solid #151515; border-radius: 8px; color: #151515; }
+        #theme-toggle:hover { background: #fff; }
+        #theme-toggle svg { width: 20px; height: 20px; }
+
+        .bench { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto 1fr auto; border: 4px solid var(--line); background: var(--panel); }
+        .side { display: grid; grid-template-rows: subgrid; grid-row: 1 / -1; min-width: 0; }
+        .side + .side { border-left: 4px solid var(--line); }
+        .top { padding: 14px 16px 0; }
+        .label { display: block; font-size: 17px; font-weight: 800; font-stretch: 110%; line-height: 1.2; margin-bottom: 8px; }
+        .choices { display: flex; border: 2px solid var(--line); background: var(--line); gap: 2px; flex-wrap: wrap; }
+        .choices button { flex: 1 1 auto; min-height: 38px; padding: 4px 10px; border: 0; background: var(--panel); font-size: 14.5px; font-weight: 600; font-stretch: 90%; white-space: nowrap; }
+        .choices button:hover { background: var(--hover); }
+        .choices button.tab-active { background: #151515; color: var(--on-ink); font-weight: 800; }
+        .choices button:focus-visible { outline-offset: -5px; }
+        .choices .tab-active:focus-visible { outline-color: #8ab4ff; }
+
+        .under { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; min-height: 52px; padding: 8px 16px; font-size: 14.5px; }
+        .under label { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; font-weight: 600; }
+        .under select { font-weight: 400; height: 32px; padding: 0 6px; background: var(--panel); border: 2px solid var(--line); border-radius: 0; }
+        .under input { width: 18px; height: 18px; accent-color: #151515; }
+        html.dark .under input { accent-color: var(--yellow); }
+        #font-overrides { display: flex; gap: 6px 18px; flex-wrap: wrap; }
+        #source-line b { font-weight: 800; }
+        #suggestion-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .text-btn { background: none; border: 0; padding: 4px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+        .text-btn:hover { text-decoration-thickness: 3px; }
+        #change-source { display: none; }
+
+        .field { border-top: 2px solid var(--line); height: clamp(260px, calc(100vh - 420px), 620px); display: flex; }
+        .field textarea, .field #output-html-wrap { width: 100%; height: 100%; }
+        .field textarea { display: block; resize: none; border: 0; border-radius: 0; background: transparent; padding: 14px 16px; line-height: 1.55; }
+        .field textarea::placeholder { color: var(--soft); opacity: 1; }
+        .field :focus-visible { outline-offset: -3px; }
+        #output-html-wrap { overflow: auto; }
+        #output-html { min-height: 100%; padding: 14px 16px; overflow-wrap: anywhere; }
+
+        .foot { border-top: 2px solid var(--line); padding: 12px 16px; display: flex; align-items: center; gap: 14px; min-height: 100px; }
+        .foot p { flex: 1; font-size: 14.5px; color: var(--soft); max-width: 44ch; }
+        .big { min-height: 48px; padding: 8px 20px; border: 3px solid var(--line); font-weight: 800; font-stretch: 105%; font-size: 16px; white-space: nowrap; background: var(--panel); margin-left: auto; }
+        .big:hover { background: var(--hover); }
+        #btn-copy { background: #151515; color: var(--on-ink); min-width: 176px; }
+        #btn-copy:hover { background: var(--name); color: #fff; }
+        #btn-copy:disabled { background: transparent; color: var(--soft); border-style: dashed; border-color: var(--soft); cursor: default; }
+        .kuttappan { flex: 1; display: flex; align-items: center; gap: 15px; min-width: 0; }
+        .kuttappan img { width: 72px; height: 72px; border: 3px solid var(--line); flex: none; }
+        .bubble { position: relative; border: 3px solid var(--line); background: var(--paper); padding: 8px 12px; font-size: 15px; font-weight: 600; line-height: 1.3; min-width: 0; }
+        .bubble svg { position: absolute; left: -13px; top: 50%; margin-top: -9px; width: 13px; height: 18px; overflow: visible; }
+        .bubble path { fill: var(--paper); stroke: var(--line); stroke-width: 3; }
+
+        dialog { margin: auto; width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 0; border: 4px solid var(--line); background: var(--paper); color: var(--ink); }
+        dialog::backdrop { background: rgba(21,21,21,.6); }
+        .proof { padding: 20px 22px 22px; display: grid; gap: 18px; }
+        .proof h2 { font-size: 27px; font-weight: 800; font-stretch: 112%; line-height: 1.1; text-wrap: balance; }
+        .proof-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+        .strip { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border: 3px solid var(--line); background: var(--line); gap: 3px; }
+        .strip li { background: var(--panel); display: flex; flex-direction: column; }
+        .strip svg { display: block; width: 100%; height: auto; border-bottom: 3px solid var(--line); background: var(--hover); }
+        .strip p { padding: 10px 13px 13px; font-size: 15px; line-height: 1.4; }
+        .art { stroke: var(--line); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: var(--panel); }
+        .art .none { fill: none; } .art .ink { fill: var(--line); } .art .paper { fill: #fbfbf7; } .art .red { stroke: var(--edge); fill: none; }
+        html.dark .art .red { stroke: #ff8a7f; }
+        .dare { background: #151515; color: #fff; padding: 16px 20px 18px; }
+        .dare h3 { color: var(--on-ink); font-size: 21px; font-weight: 800; font-stretch: 110%; line-height: 1.2; margin-bottom: 6px; }
+        .dare ol { padding-left: 1.3em; display: grid; gap: 3px; } .dare ::marker { font-weight: 800; color: var(--on-ink); }
+        .dare p { margin-top: 8px; font-weight: 600; }
+        .proof .small { font-size: 14.5px; color: var(--soft); max-width: 72ch; }
+        @media (max-width: 640px) {
+            .proof { padding: 14px; gap: 14px; } .proof h2 { font-size: 22px; }
+            .strip { grid-template-columns: 1fr; } .strip li { flex-direction: row; align-items: center; }
+            .strip svg { width: 118px; flex: none; border-bottom: 0; border-right: 3px solid var(--line); align-self: stretch; }
+        }
+
+        footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; font-size: 14px; color: var(--soft); padding: 0 2px; }
+        .source { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
+        .source svg { width: 17px; height: 17px; }
+        #paste-counter { font-variant-numeric: tabular-nums; }
+
+        @media (max-width: 1080px) and (min-width: 861px) { .kuttappan img { width: 56px; height: 56px; } #btn-copy { min-width: 0; } .bubble { font-size: 14px; } }
+        @media (max-width: 860px) {
+            body { border-width: 6px; padding: 8px; }
+            .page { gap: 8px; }
+            header { padding: 10px 12px; flex-wrap: nowrap; justify-content: space-between; }
+            header p { display: none; }
+            h1 { font-size: clamp(22px, 7.4vw, 34px); font-stretch: 112%; }
+            .bench { display: block; }
+            .side { display: block; }
+            .side + .side { border-left: 0; border-top: 4px solid var(--line); }
+            .top, .under { padding-left: 12px; padding-right: 12px; }
+            .side.from { display: flex; flex-direction: column; }
+            .from .top { display: none; }
+            .from.picking .top { display: block; }
+            .from .under { justify-content: space-between; min-height: 48px; }
+            #change-source { display: inline-block; min-height: 44px; }
+            .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
+            .under label { min-height: 44px; } .under select { height: 40px; }
+            .field { height: 190px; } .to .field { height: 300px; }
+            .filled .from .field { height: 104px; }
+            .from .foot { min-height: 0; padding: 8px 12px; } .from .foot .big { min-height: 44px; }
+            .to .foot { flex-direction: column; align-items: stretch; padding: 12px; }
+            .to .big { margin-left: 0; }
+            .kuttappan img { width: 60px; height: 60px; }
+            #btn-copy { order: -1; min-height: 54px; font-size: 18px; }
+            .kuttappan { flex: none; }
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            .bubble.pop { animation: pop .32s cubic-bezier(.16,1,.3,1); transform-origin: 0 50%; }
+            @keyframes pop { from { transform: scale(.94) rotate(-1.5deg); } to { transform: none; } }
+        }
 
         /* HTML preview — follows app theme; override inline colors from formatters in dark mode */
         html.dark .html-preview * { color: inherit !important; }
@@ -83,8 +181,8 @@
         .html-preview code { background: #f0f0f0; padding: 0.15em 0.4em; border-radius: 3px; font-size: 0.9em; }
         .html-preview pre { background: #f0f0f0; padding: 1em; border-radius: 6px; overflow-x: auto; margin: 0.5em 0; }
         .html-preview pre code { background: none; padding: 0; }
-        html.dark .html-preview code { background: #1f2937; }
-        html.dark .html-preview pre { background: #1f2937; }
+        html.dark .html-preview code { background: #3b3731; }
+        html.dark .html-preview pre { background: #3b3731; }
         .html-preview blockquote { border-left: 3px solid #ccc; padding-left: 1em; color: #555; margin: 0.5em 0; }
         html.dark .html-preview blockquote { color: #9ca3af; }
         .html-preview a { color: #1a73e8; text-decoration: underline; }
@@ -93,138 +191,153 @@
         .html-preview em { font-style: italic; }
         .html-preview table { border-collapse: collapse; margin: 0.5em 0; width: 100%; }
         .html-preview th, .html-preview td { border: 1px solid #ccc; padding: 0.4em 0.8em; text-align: left; }
-        html.dark .html-preview th, html.dark .html-preview td { border-color: #374151; }
+        html.dark .html-preview th, html.dark .html-preview td { border-color: #6b645a; }
         .html-preview th { background: #f5f5f5; font-weight: 600; }
-        html.dark .html-preview th { background: #1f2937; }
+        html.dark .html-preview th { background: #3b3731; }
     </style>
 </head>
-<body class="min-h-screen flex flex-col items-center px-4 py-8 md:py-12 bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
-
-    <!-- Header -->
-    <div class="w-full max-w-3xl mb-8">
-        <div class="flex items-center gap-3 mb-2">
-            <h1 class="text-2xl md:text-3xl font-bold tracking-tight">Paste Clean</h1>
-            <span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400">beta</span>
-            <div class="flex-1"></div>
-            <button onclick="toggleTheme()" id="theme-toggle" class="p-2 rounded-lg text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all" title="Toggle dark/light mode">
-                <!-- Sun icon (shown in dark mode) -->
-                <svg id="icon-sun" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-                <!-- Moon icon (shown in light mode) -->
-                <svg id="icon-moon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            </button>
-        </div>
-        <p class="text-gray-500 dark:text-gray-400 text-sm md:text-base">Stop reformatting text every time you move it between apps.</p>
-    </div>
-
-    <!-- Input tabs (source) -->
-    <div class="w-full max-w-3xl mb-1">
-        <span class="text-xs text-gray-400 dark:text-gray-500 mb-1.5 block">Copied from:</span>
-        <div class="flex flex-wrap gap-1.5">
-            <button onclick="setInputMode('general')" id="in-general" class="tab-active px-3 py-1.5 rounded-lg text-sm font-medium transition-all">General</button>
-            <button onclick="setInputMode('outlook')" id="in-outlook" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Outlook</button>
-            <button onclick="setInputMode('gmail')" id="in-gmail" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Gmail</button>
-            <button onclick="setInputMode('whatsapp')" id="in-whatsapp" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">WhatsApp</button>
-            <button onclick="setInputMode('word')" id="in-word" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Word</button>
-            <button onclick="setInputMode('pdf')" id="in-pdf" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">PDF</button>
-            <button onclick="setInputMode('excel')" id="in-excel" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Excel / Sheets</button>
-            <button onclick="setInputMode('markdown')" id="in-markdown" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Markdown</button>
-        </div>
-    </div>
-
-    <!-- Auto-detect suggestion banner -->
-    <div id="suggestion-banner" class="w-full max-w-3xl hidden">
-        <div class="flex items-center gap-3 bg-indigo-50 dark:bg-gray-800 border border-indigo-200 dark:border-gray-600 rounded-lg px-4 py-2 text-sm">
-            <span id="suggestion-text" class="text-gray-600 dark:text-gray-300 flex-1"></span>
-            <button onclick="acceptSuggestion()" id="suggestion-accept" class="px-3 py-1 rounded-md text-xs font-medium bg-accent text-white hover:bg-accentHover transition-all">Switch</button>
-            <button onclick="dismissSuggestion()" class="px-3 py-1 rounded-md text-xs font-medium text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-all">Dismiss</button>
-        </div>
-    </div>
-
-    <!-- Input -->
-    <div class="w-full max-w-3xl mb-3 mt-3">
-        <div class="relative">
-            <textarea
-                id="input"
-                class="w-full h-48 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-4 text-gray-900 dark:text-gray-100 text-sm font-mono placeholder-gray-400 dark:placeholder-gray-600 focus:border-accent transition-colors"
-                placeholder="Paste your text here..."
-            ></textarea>
-        </div>
-    </div>
-
-    <!-- Output tabs (destination) -->
-    <div class="w-full max-w-3xl mb-1 flex items-center gap-2 flex-wrap">
-        <span class="text-xs text-gray-400 dark:text-gray-500 mr-1">Pasting to:</span>
-        <button onclick="setOutputMode('markdown')" id="out-markdown" class="tab-active px-3 py-1.5 rounded-lg text-xs font-medium transition-all">Markdown</button>
-        <button onclick="setOutputMode('outlook')" id="out-outlook" class="tab-inactive px-3 py-1.5 rounded-lg text-xs font-medium transition-all">Outlook</button>
-        <button onclick="setOutputMode('gmail')" id="out-gmail" class="tab-inactive px-3 py-1.5 rounded-lg text-xs font-medium transition-all">Gmail</button>
-        <button onclick="setOutputMode('word')" id="out-word" class="tab-inactive px-3 py-1.5 rounded-lg text-xs font-medium transition-all">Word</button>
-        <button onclick="setOutputMode('whatsapp')" id="out-whatsapp" class="tab-inactive px-3 py-1.5 rounded-lg text-xs font-medium transition-all">WhatsApp</button>
-    </div>
-
-    <!-- Font/size overrides (shown for Word/Outlook/Gmail output) -->
-    <div id="font-overrides" class="w-full max-w-3xl mb-3 mt-2 hidden">
-        <div class="flex items-center gap-3 text-xs">
-            <span class="text-gray-400 dark:text-gray-500">Font:</span>
-            <select id="font-family" onchange="renderOutput()" class="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-md px-2 py-1 text-xs">
-                <option value="">Match app default</option>
-                <option value="Calibri,sans-serif">Calibri</option>
-                <option value="Arial,sans-serif">Arial</option>
-                <option value="Aptos,sans-serif">Aptos</option>
-                <option value="Times New Roman,serif">Times New Roman</option>
-                <option value="Verdana,sans-serif">Verdana</option>
-                <option value="Segoe UI,sans-serif">Segoe UI</option>
-            </select>
-            <span class="text-gray-400 dark:text-gray-500">Size:</span>
-            <select id="font-size" onchange="renderOutput()" class="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-md px-2 py-1 text-xs">
-                <option value="">Match app default</option>
-                <option value="10pt">10pt</option>
-                <option value="11pt">11pt</option>
-                <option value="12pt">12pt</option>
-                <option value="14pt">14pt</option>
-            </select>
-        </div>
-    </div>
-
-    <!-- Output -->
-    <div class="w-full max-w-3xl mb-3">
-        <textarea
-            id="output-text"
-            class="w-full h-48 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-4 text-gray-900 dark:text-gray-100 text-sm font-mono placeholder-gray-400 dark:placeholder-gray-600 focus:border-accent transition-colors"
-            placeholder="Cleaned text appears here..."
-        ></textarea>
-        <div id="output-html-wrap" class="hidden">
-            <div id="output-html" class="w-full min-h-[12rem] bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-4 text-sm text-gray-900 dark:text-gray-100 html-preview"></div>
-        </div>
-        <p id="output-hint" class="hidden text-xs text-gray-400 dark:text-gray-500 mt-2"></p>
-    </div>
-
-    <!-- Actions (below output for easy reach on mobile) -->
-    <div class="w-full max-w-3xl mb-6 flex items-center gap-2">
-        <div class="flex-1"></div>
-        <button onclick="clearAll()" class="px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 hover:text-gray-700 dark:hover:text-gray-200 transition-all">
-            Clear
+<body>
+<div class="page">
+    <header>
+        <h1>Paste <span>Clean</span></h1>
+        <p>Stop reformatting text every time you move it between apps.</p>
+        <button onclick="toggleTheme()" id="theme-toggle" aria-label="Switch between light and dark">
+            <svg id="icon-sun" class="hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+            <svg id="icon-moon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button onclick="copyOutput()" id="btn-copy" class="px-4 py-2 rounded-lg text-sm font-medium bg-accent text-white hover:bg-accentHover transition-all">
-            Copy
-        </button>
-    </div>
+    </header>
 
-    <!-- Stats -->
-    <div id="stats" class="w-full max-w-3xl mb-8 hidden">
-        <div class="flex gap-4 text-xs text-gray-400 dark:text-gray-500">
-            <span id="stat-mode"></span>
-            <span id="stat-changes"></span>
-        </div>
-    </div>
+    <main class="bench" id="bench">
+        <section class="side from" id="from" aria-label="What you copied">
+            <div class="top">
+                <span class="label" id="from-label">Copied from</span>
+                <div class="choices" role="group" aria-labelledby="from-label">
+                    <button onclick="setInputMode('general')" id="in-general" class="tab-active">General</button>
+                    <button onclick="setInputMode('outlook')" id="in-outlook">Outlook</button>
+                    <button onclick="setInputMode('gmail')" id="in-gmail">Gmail</button>
+                    <button onclick="setInputMode('whatsapp')" id="in-whatsapp">WhatsApp</button>
+                    <button onclick="setInputMode('word')" id="in-word">Word</button>
+                    <button onclick="setInputMode('pdf')" id="in-pdf">PDF</button>
+                    <button onclick="setInputMode('excel')" id="in-excel">Excel / Sheets</button>
+                    <button onclick="setInputMode('markdown')" id="in-markdown">Markdown</button>
+                </div>
+            </div>
+            <div class="under">
+                <span id="source-line" role="status"></span>
+                <button class="text-btn" id="change-source" aria-expanded="false" aria-controls="from" onclick="toggleSourcePicker()">Change</button>
+                <span id="suggestion-banner" class="hidden">
+                    <span id="suggestion-text"></span>
+                    <button class="text-btn" onclick="acceptSuggestion()" id="suggestion-accept">Switch</button>
+                    <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
+                </span>
+            </div>
+            <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
+            <div class="foot">
+                <p>Your text never leaves this browser. We only count visits. <button class="text-btn" onclick="document.getElementById('proof').showModal()">How do I know?</button></p>
+                <button onclick="clearAll()" class="big">Clear</button>
+            </div>
+        </section>
 
-    <!-- Footer -->
-    <div class="w-full max-w-3xl mt-auto pt-8 border-t border-gray-200 dark:border-gray-800">
-        <div class="flex flex-col md:flex-row justify-between items-center gap-2 text-xs text-gray-400 dark:text-gray-500">
-            <span>Built by <a href="https://github.com/coder-kuttappan" class="text-accent hover:underline">Coder Kuttappan</a></span>
-            <span id="paste-counter" class="tabular-nums"></span>
-            <span>All processing happens in your browser. Nothing is sent anywhere.</span>
+        <section class="side to" aria-label="Cleaned text">
+            <div class="top">
+                <span class="label" id="to-label">Pasting to</span>
+                <div class="choices" role="group" aria-labelledby="to-label">
+                    <button onclick="setOutputMode('markdown')" id="out-markdown" class="tab-active">Markdown</button>
+                    <button onclick="setOutputMode('outlook')" id="out-outlook">Outlook</button>
+                    <button onclick="setOutputMode('gmail')" id="out-gmail">Gmail</button>
+                    <button onclick="setOutputMode('word')" id="out-word">Word</button>
+                    <button onclick="setOutputMode('whatsapp')" id="out-whatsapp">WhatsApp</button>
+                </div>
+            </div>
+            <div class="under">
+                <div id="font-overrides" class="hidden">
+                    <label>Font
+                        <select id="font-family" onchange="renderOutput()">
+                            <option value="">Match app</option>
+                            <option value="Calibri,sans-serif">Calibri</option>
+                            <option value="Arial,sans-serif">Arial</option>
+                            <option value="Aptos,sans-serif">Aptos</option>
+                            <option value="Times New Roman,serif">Times New Roman</option>
+                            <option value="Verdana,sans-serif">Verdana</option>
+                            <option value="Segoe UI,sans-serif">Segoe UI</option>
+                        </select></label>
+                    <label>Size
+                        <select id="font-size" onchange="renderOutput()">
+                            <option value="">Match app</option>
+                            <option value="10pt">10pt</option>
+                            <option value="11pt">11pt</option>
+                            <option value="12pt">12pt</option>
+                            <option value="14pt">14pt</option>
+                        </select></label>
+                </div>
+                <label id="opt-signature" class="hidden"><input type="checkbox" id="keep-signature" onchange="runPipeline()"> Keep signature</label>
+                <label id="opt-names" class="hidden"><input type="checkbox" id="keep-names" onchange="whatsAppNames = this.checked; runPipeline()"> Names</label>
+                <label id="opt-times" class="hidden"><input type="checkbox" id="keep-times" onchange="runPipeline()"> Times</label>
+            </div>
+            <div class="field">
+                <textarea id="output-text" aria-label="Cleaned text" placeholder="Cleaned text appears here..."></textarea>
+                <div id="output-html-wrap" class="hidden"><div id="output-html" class="html-preview" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Cleaned text, editable"></div></div>
+            </div>
+            <div class="foot">
+                <div class="kuttappan">
+                    <img src="kuttappan.jpg" width="72" height="72" alt="Coder Kuttappan">
+                    <div class="bubble" id="bubble"><svg viewBox="0 0 13 18" aria-hidden="true"><path d="M13.5 1 L1 9 L13.5 17"/></svg><span id="remark" role="status"></span></div>
+                </div>
+                <button onclick="copyOutput()" id="btn-copy" class="big" disabled>Copy</button>
+            </div>
+            <p id="output-hint" class="hidden" hidden></p>
+        </section>
+    </main>
+
+    <dialog id="proof" aria-labelledby="proof-title" onclick="if (event.target === this) this.close()">
+        <div class="proof">
+            <div class="proof-head">
+                <h2 id="proof-title">Where your text goes. Spoiler: nowhere.</h2>
+                <button class="big" onclick="document.getElementById('proof').close()">Close</button>
+            </div>
+            <ol class="strip">
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="92" y="22" width="126" height="96"/><path class="ink" d="M92 22h126v18H92z"/>
+                        <rect class="paper" x="22" y="42" width="54" height="68"/><path class="none" d="M33 60h32M33 74h32M33 88h20"/>
+                        <path class="red" d="M84 80h62m-14-13 14 13-14 13" stroke-width="6"/></g></svg>
+                    <p>You paste. Your text lands in this tab, on your own computer.</p>
+                </li>
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="38" y="14" width="164" height="112"/><path class="ink" d="M38 14h164v18H38z"/>
+                        <image href="kuttappan.jpg" x="54" y="44" width="68" height="68"/><rect class="none" x="54" y="44" width="68" height="68"/>
+                        <rect class="paper" x="138" y="46" width="48" height="62"/><path class="none" d="M148 62h28M148 76h28M148 90h18"/></g></svg>
+                    <p>I clean it right here. My code came to you, so your text never has to go to my code.</p>
+                </li>
+                <li>
+                    <svg viewBox="0 0 240 140" aria-hidden="true"><g class="art">
+                        <rect x="34" y="18" width="84" height="104"/><path class="none" d="M34 52h84M34 86h84"/><path class="none" d="M48 35h22M48 69h22M48 103h22"/>
+                        <path class="none" d="M118 104c26 0 18 14 42 14"/><rect class="ink" x="160" y="108" width="20" height="18"/><path class="none" d="M180 113h12M180 121h12"/></g>
+                        <g fill="var(--ink)" font-weight="800" font-family="inherit"><text x="136" y="72" font-size="20">z</text><text x="152" y="54" font-size="27">z</text><text x="174" y="34" font-size="35">z</text></g></svg>
+                    <p>The server sent you this page, then went back to sleep. It never sees your text.</p>
+                </li>
+            </ol>
+            <div class="dare">
+                <h3>Don't trust me? Good. Try this.</h3>
+                <ol>
+                    <li>Turn off your Wi-Fi. Yes, really.</li>
+                    <li>Paste something here and copy the result.</li>
+                    <li>It still works, because there was nobody to send it to.</li>
+                </ol>
+                <p>Then turn it back on. You have meetings.</p>
+            </div>
+            <p class="small">What we do count: visits, using GoatCounter. It gets basic details such as the page, screen size and the site you came from, never what you paste. Your paste count and settings stay in this browser. Pictures inside emails aren't loaded here, so pasting one doesn't tip off the sender. <a href="https://github.com/coder-kuttappan/pasteclean">Read the code</a></p>
         </div>
-    </div>
+    </dialog>
+
+    <div id="stats" hidden><span id="stat-mode"></span><span id="stat-changes"></span></div>
+    <footer>
+        <span>Built by <a href="https://coderkuttappan.com">Coder Kuttappan</a></span>
+        <a class="source" href="https://github.com/coder-kuttappan/pasteclean"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57l-.02-2.04c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22l-.01 3.29c0 .32.21.69.82.57A12 12 0 0 0 12 .3"/></svg> Source on GitHub</a>
+        <span id="paste-counter"></span>
+    </footer>
+</div>
 
 <script>
 // ============================================================================
@@ -267,7 +380,12 @@ const OUTPUT_LABELS = {
 // ============================================================================
 
 let currentInputMode = 'general';
-let currentOutputMode = 'markdown';
+// Start with the destination this person used last, or Word the first time
+const FALLBACK_OUTPUTS = ['word', 'outlook', 'gmail', 'markdown', 'whatsapp'];
+let preferredOutput = localStorage.getItem('pasteclean-destination');
+if (!FALLBACK_OUTPUTS.includes(preferredOutput)) preferredOutput = 'word';
+let destinationPicked = false; // true once they pick one during this visit
+let currentOutputMode = preferredOutput;
 let pastedHTML = '';
 let pastedPlain = '';
 let intermediateMarkdown = '';
@@ -277,6 +395,9 @@ let suggestedMode = null;
 let suggestionDismissed = false;
 let sourceIsAutomatic = true; // false once the user picks a source themselves
 let bannerTimer = null;
+let whatsAppNames = null; // null = only when several people are talking
+let usedPlainFallback = false;
+let copyCount = 0;
 
 // ============================================================================
 // THEME
@@ -309,6 +430,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 function setInputMode(mode, { automatic = false } = {}) {
     currentInputMode = mode;
     sourceIsAutomatic = automatic;
+    toggleSourcePicker(false);
     suggestionDismissed = false;
     suggestedMode = null;
     hideSuggestionBanner();
@@ -316,16 +438,21 @@ function setInputMode(mode, { automatic = false } = {}) {
     INPUT_MODES.forEach(m => {
         const el = document.getElementById(`in-${m}`);
         el.className = m === mode
-            ? 'tab-active px-3 py-1.5 rounded-lg text-sm font-medium transition-all'
-            : 'tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all';
+            ? 'tab-active'
+            : '';
     });
 
     applyOutputConstraints();
     runPipeline();
 }
 
-function setOutputMode(mode) {
+function setOutputMode(mode, { automatic = false } = {}) {
     currentOutputMode = mode;
+    if (!automatic) {
+        destinationPicked = true;
+        preferredOutput = mode;
+        localStorage.setItem('pasteclean-destination', mode);
+    }
 
     // Style ALL tabs including hidden ones — so when a hidden tab is later
     // unhidden (constraint change), it doesn't still have tab-active styling
@@ -333,8 +460,8 @@ function setOutputMode(mode) {
         const el = document.getElementById(`out-${m}`);
         const isHidden = el.classList.contains('hidden');
         el.className = m === mode
-            ? 'tab-active px-3 py-1.5 rounded-lg text-xs font-medium transition-all'
-            : 'tab-inactive px-3 py-1.5 rounded-lg text-xs font-medium transition-all';
+            ? 'tab-active'
+            : '';
         if (isHidden) el.classList.add('hidden');
     });
 
@@ -350,27 +477,265 @@ function setOutputMode(mode) {
     }
 
     renderOutput();
+    updateBench();
+}
+
+function toggleSourcePicker(open) {
+    const picking = document.getElementById('from').classList.toggle('picking', open);
+    const button = document.getElementById('change-source');
+    button.setAttribute('aria-expanded', picking);
+    button.textContent = picking ? 'Close' : 'Change';
+}
+
+// Everything on screen that depends on the source, destination or text
+function updateBench() {
+    const filled = !!document.getElementById('input').value.trim();
+    const show = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
+    document.getElementById('bench').classList.toggle('filled', filled);
+    document.getElementById('btn-copy').disabled = !filled;
+    INPUT_MODES.forEach(m => document.getElementById(`in-${m}`).setAttribute('aria-pressed', m === currentInputMode));
+    OUTPUT_MODES.forEach(m => document.getElementById(`out-${m}`).setAttribute('aria-pressed', m === currentOutputMode));
+    show('opt-signature', currentInputMode === 'gmail');
+    show('opt-names', currentInputMode === 'whatsapp');
+    show('opt-times', currentInputMode === 'whatsapp');
+
+    const line = document.getElementById('source-line');
+    const label = document.createElement('b');
+    label.textContent = INPUT_LABELS[currentInputMode];
+    if (!sourceIsAutomatic) line.replaceChildren('You picked ', label);
+    else if (!filled) line.replaceChildren('The source is detected when you paste.');
+    else if (currentInputMode === 'general') line.replaceChildren('No particular app detected.');
+    else line.replaceChildren('Detected: ', label);
+
+    say(filled ? remarkOnPaste() : pickRemark(REMARKS.empty, getPasteStats().pastes || 0));
+}
+
+function say(text) {
+    const remark = document.getElementById('remark');
+    if (remark.textContent === text) return;
+    remark.textContent = text;
+    const bubble = document.getElementById('bubble');
+    bubble.classList.remove('pop');
+    void bubble.offsetWidth; // restart the animation
+    bubble.classList.add('pop');
+}
+
+// ============================================================================
+// KUTTAPPAN'S REMARKS
+// To add a line, add it to a list. {junk} becomes "28 bits of hidden formatting",
+// {n} becomes "28 bits" and {app} the destination. Every line must be true of the
+// paste it appears for, and the joke is always on the app, never on the user.
+// ============================================================================
+
+const REMARKS = {
+    empty: [
+        "Go on, paste it. I've seen worse.",
+        "Empty. My favourite kind of document.",
+        "Paste something. I got dressed for this.",
+        "Waiting. Unlike Outlook, I do it quietly.",
+        "Bring me your worst email.",
+    ],
+    beyondSaving: ["That formatting was beyond saving. I kept the words."],
+
+    outlook: {
+        none: [
+            "Outlook, but strangely polite today.",
+            "Outlook sent no junk. Screenshot this.",
+            "Clean text from Outlook. I'm as surprised as you are.",
+        ],
+        few: [
+            "Only {junk}. Outlook must be unwell.",
+            "Outlook again, but just {n} of junk. It's trying.",
+            "{junk}. For Outlook, that's a day off.",
+            "Threw out {n} of junk. Barely had to stand up.",
+        ],
+        some: [
+            "Outlook again. I threw out {junk}.",
+            "Outlook packed {junk}. I unpacked it.",
+            "{junk}, courtesy of Outlook. Nobody asked for it.",
+            "Swept up {n} of junk. Same time tomorrow, Outlook?",
+            "Outlook hid {n} of junk in here. It didn't hide it well.",
+        ],
+        lots: [
+            "{junk}. In one email. I need to sit down.",
+            "Outlook, we need to talk. {junk}.",
+            "I threw out {junk}. There was an email under it.",
+            "{n} of junk. This isn't formatting, it's hoarding.",
+        ],
+    },
+    outlookQuotes: [
+        "Outlook again. I threw out {junk} and kept the quoted replies.",
+        "{n} of junk out, quoted replies still in. You're welcome.",
+        "Threw out {junk}. The quoted replies survived, for evidence.",
+        "The junk is gone: {n} of it. The quotes stayed, so everyone can still say 'as per my last email'.",
+    ],
+    word: {
+        none: [
+            "Word, but strangely polite today.",
+            "Word sent only words. Finally, truth in naming.",
+            "No junk from Word. Something is wrong.",
+        ],
+        few: [
+            "Word slipped in {junk}. Gone.",
+            "Just {n} of junk. Word is holding back.",
+            "{junk}. For Word, that's minimalism.",
+            "Removed {n} of junk. Light work.",
+        ],
+        some: [
+            "Word sent {junk} along for the ride. Gone.",
+            "You copied text. Word also sent {junk}.",
+            "{junk}. Word can't help itself.",
+            "Word had {n} of extra opinions. I removed them all.",
+        ],
+        lots: [
+            "{junk}. Word wrote more than you did.",
+            "I removed {junk}. Word will be hearing from me.",
+            "{n} of junk. Word treats copy-paste like a house move.",
+            "{junk}. Clippy would be proud.",
+        ],
+    },
+    gmail: {
+        none: [
+            "Gmail, and hardly a mess. Good day.",
+            "Nothing to throw out. Well done, Gmail.",
+            "Clean. Gmail wants a promotion.",
+        ],
+        few: [
+            "Only {junk}. Gmail behaved.",
+            "{n} of junk out. Gmail barely tried.",
+            "Threw out {junk}. I've had harder Mondays.",
+            "{junk}. Gone before you noticed.",
+        ],
+        some: [
+            "{junk} in one Gmail message. Gone.",
+            "Gmail looks tidy. It was hiding {junk}.",
+            "Threw out {junk}. Gmail swears it's Outlook's fault.",
+            "{n} of junk removed. Gmail, I expected better.",
+        ],
+        lots: [
+            "{junk}. Gmail, what happened to you?",
+            "I threw out {junk}. Was that an email or a novel?",
+            "{n} of junk. Gmail has been spending time with Outlook.",
+            "{junk}. Somewhere in there was a message.",
+        ],
+    },
+    general: {
+        none: [
+            "Nothing strange in there. Suspicious.",
+            "Already clean. You didn't need me, but stay.",
+            "No junk at all. Who raised this text?",
+            "Clean. I'm taking credit anyway.",
+        ],
+        few: [
+            "Don't know who sent this, but I threw out {junk}.",
+            "Origin unknown. {n} of junk, also gone.",
+            "{junk}. No name on it, so I binned it.",
+            "Threw out {n} of junk. No questions asked.",
+        ],
+        some: [
+            "I threw out {junk}. Nobody is claiming it.",
+            "{junk}, from an app that didn't leave its name.",
+            "Mystery text with {n} of junk. Case closed.",
+            "Removed {junk}. Whoever made this was having fun.",
+        ],
+        lots: [
+            "{junk}. Whoever built this owes me tea.",
+            "I threw out {junk}. Where did you find this?",
+            "{n} of junk. This text has seen things.",
+            "{junk}. I'd like to speak to the app's manager.",
+        ],
+    },
+
+    whatsapp: [
+        "WhatsApp. At least nobody sent a good morning flower.",
+        "WhatsApp text, dressed for the office.",
+        "Tidied up. The family group will never know.",
+        "Straight from WhatsApp, minus the blue ticks.",
+    ],
+    whatsappNoTimes: [
+        "Times removed. Nobody needs to know you replied at 2 am.",
+        "Times removed. 'Just saw this' is safe again.",
+        "I took the times out. What happens at 1:47 am stays there.",
+        "No times. Now everyone replied promptly.",
+    ],
+    whatsappTimes: [
+        "Kept the times. Someone is building a case.",
+        "Times included. This is evidence now.",
+        "Times stay. I hope you know a good lawyer.",
+        "Kept the times. Somebody is getting a screenshot.",
+    ],
+    pdf: [
+        "PDFs break lines for sport. I joined what I could, so check it.",
+        "It's a PDF, so I guessed a little. Please look it over.",
+        "PDFs were made for printing, not for joy. Give it a quick read.",
+        "I put the paragraphs back together. Count the pieces.",
+    ],
+    excel: [
+        "It came in as a table. It leaves as a table.",
+        "Still a table. I know my limits.",
+        "Rows and columns, all accounted for.",
+        "A table. Somewhere, a pivot is being planned.",
+    ],
+    markdown: [
+        "Markdown. Finally, someone organised.",
+        "Markdown. We could have been friends in college.",
+        "Hashes and stars, all in order. Respect.",
+        "Markdown in. A pleasure doing business.",
+    ],
+
+    copied: [
+        "Copied. Quick, before {app} changes its mind.",
+        "Copied. What {app} does next is not my fault.",
+        "Copied. Go in confidently. {app} can smell fear.",
+        "Copied for {app}. Tell it I said hello.",
+        "Copied. My work here is done, and so is yours.",
+    ],
+    copiedMarkdown: [
+        "Copied. Off you go.",
+        "Copied. Clean as a whistle.",
+        "Copied. No strings attached, just characters.",
+        "Copied. My work here is done, and so is yours.",
+    ],
+};
+
+// Takes turns through a list instead of picking at random, so lines don't repeat
+function pickRemark(lines, turn) {
+    return lines[turn % lines.length];
+}
+
+function junkLevel(junk) {
+    if (junk === 0) return 'none';
+    return junk < 15 ? 'few' : junk < 100 ? 'some' : 'lots';
+}
+
+function remarkOnPaste() {
+    const junk = (pastedHTML.match(/\sstyle=|\sclass=|<o:p>/gi) || []).length;
+    const level = junkLevel(junk);
+
+    let lines = REMARKS[currentInputMode];
+    if (usedPlainFallback) {
+        lines = REMARKS.beyondSaving;
+    } else if (currentInputMode === 'whatsapp') {
+        const hasTimes = WHATSAPP_PREFIX.test(cleanWhatsAppChars(document.getElementById('input').value).trimStart());
+        if (hasTimes) lines = document.getElementById('keep-times').checked ? REMARKS.whatsappTimes : REMARKS.whatsappNoTimes;
+    } else if (currentInputMode === 'outlook' && level === 'some' && /^>/m.test(intermediateMarkdown)) {
+        lines = REMARKS.outlookQuotes;
+    } else if (!Array.isArray(lines)) {
+        lines = lines[level];
+    }
+
+    const n = `${junk.toLocaleString()} bit${junk === 1 ? '' : 's'}`;
+    return pickRemark(lines, getPasteStats().pastes || 0)
+        .replace('{junk}', `${n} of hidden formatting`)
+        .replace('{n}', n);
 }
 
 function applyOutputConstraints() {
     const conflicts = INPUT_OUTPUT_CONFLICTS[currentInputMode] || [];
-    let needSwitch = false;
+    OUTPUT_MODES.forEach(m => document.getElementById(`out-${m}`).classList.toggle('hidden', conflicts.includes(m)));
 
-    OUTPUT_MODES.forEach(m => {
-        const el = document.getElementById(`out-${m}`);
-        if (conflicts.includes(m)) {
-            el.classList.add('hidden');
-            if (currentOutputMode === m) needSwitch = true;
-        } else {
-            el.classList.remove('hidden');
-        }
-    });
-
-    if (needSwitch) {
-        // Find first visible output mode
-        const firstVisible = OUTPUT_MODES.find(m => !conflicts.includes(m));
-        setOutputMode(firstVisible || 'markdown');
-    }
+    const target = [preferredOutput, ...FALLBACK_OUTPUTS].find(m => !conflicts.includes(m));
+    if (target !== currentOutputMode) setOutputMode(target, { automatic: true });
 }
 
 // ============================================================================
@@ -408,18 +773,9 @@ function autoSwitchSource() {
     const detected = detectSource(pastedHTML, pastedPlain);
     const target = detected && isSureSource(detected, pastedHTML, pastedPlain) ? detected : 'general';
     if (target === currentInputMode) return false;
-    if ((INPUT_OUTPUT_CONFLICTS[target] || []).includes(currentOutputMode)) return false;
+    if (destinationPicked && (INPUT_OUTPUT_CONFLICTS[target] || []).includes(currentOutputMode)) return false;
 
     setInputMode(target, { automatic: true });
-    if (target !== 'general') {
-        suggestedMode = 'general';
-        document.getElementById('suggestion-text').textContent = `Detected ${INPUT_LABELS[target]} text.`;
-        document.getElementById('suggestion-accept').textContent = 'Use General instead';
-        const banner = document.getElementById('suggestion-banner');
-        clearTimeout(bannerTimer);
-        banner.classList.remove('hidden', 'banner-exit');
-        banner.classList.add('banner-enter');
-    }
     return true;
 }
 
@@ -827,9 +1183,9 @@ function normalizeGmail(html) {
     let doc = new DOMParser().parseFromString(html, 'text/html');
 
     // Gmail-specific cleanup
-    doc.querySelectorAll('.gmail_signature, [data-smartmail="gmail_signature"]').forEach(el => {
-        el.parentNode.removeChild(el);
-    });
+    if (!document.getElementById('keep-signature').checked) {
+        doc.querySelectorAll('[class*="gmail_signature"], [data-smartmail="gmail_signature"]').forEach(el => el.remove());
+    }
 
     doc.querySelectorAll('[class*="gmail_"]').forEach(el => {
         el.removeAttribute('class');
@@ -843,23 +1199,25 @@ function normalizeGmail(html) {
 }
 
 // WhatsApp puts a time and name before each message when several are copied.
-// Times are dropped. Names are kept only if more than one person is talking.
-function normalizeWhatsApp(text) {
+// By default times are dropped, and names kept only if several people are talking.
+function normalizeWhatsApp(text, { names = null, times = false } = {}) {
     const messages = [];
     for (const line of fixMojibake(cleanWhatsAppChars(text)).trim().split('\n')) {
         const m = line.match(WHATSAPP_PREFIX);
-        if (m) messages.push({ name: m[1].trim(), lines: [line.slice(m[0].length)] });
+        if (m) messages.push({ name: m[1].trim(), time: m[0].slice(0, m[0].lastIndexOf(m[1])).replace(/^\[|\]? ?-? ?$/g, ''), lines: [line.slice(m[0].length)] });
         else if (messages.length) messages[messages.length - 1].lines.push(line);
-        else messages.push({ name: null, lines: [line] });
+        else messages.push({ name: null, time: '', lines: [line] });
     }
-    const showNames = new Set(messages.map(m => m.name).filter(Boolean)).size > 1;
+    const showNames = names ?? new Set(messages.map(m => m.name).filter(Boolean)).size > 1;
+    document.getElementById('keep-names').checked = showNames;
     const escape = t => t.replace(/([\\*_`[\]<])/g, '\\$1');
 
-    return messages.map(({ name, lines }) => {
+    return messages.map(({ name, time, lines }) => {
         const body = whatsAppToMarkdown(lines.join('\n').trim());
-        if (!showNames || !name) return body;
+        const label = [showNames && name && `**${escape(name)}**`, times && time && (showNames ? `(${time})` : time)].filter(Boolean).join(' ');
+        if (!label) return body;
         const startsWithBlock = /^(?:[-*>] |\d+\. |```)/.test(body);
-        return `**${escape(name)}:**${startsWithBlock ? '\n\n' : ' '}${body}`;
+        return `${label.endsWith('**') ? label.slice(0, -2) + ':**' : label + ':'}${startsWithBlock ? '\n\n' : ' '}${body}`;
     }).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -1564,6 +1922,7 @@ function runPipeline() {
         document.getElementById('output-hint').classList.add('hidden');
         stats.classList.add('hidden');
         hideSuggestionBanner();
+        updateBench();
         return;
     }
 
@@ -1597,7 +1956,7 @@ function runPipeline() {
             intermediateMarkdown = normalizeExcel(pastedHTML, plain);
             break;
         case 'whatsapp':
-            intermediateMarkdown = normalizeWhatsApp(plain);
+            intermediateMarkdown = normalizeWhatsApp(plain, { names: whatsAppNames, times: document.getElementById('keep-times').checked });
             break;
         case 'markdown':
             intermediateMarkdown = normalizeMarkdownInput(plain);
@@ -1608,11 +1967,13 @@ function runPipeline() {
                 : normalizeGeneral(plain);
     }
 
+    usedPlainFallback = false;
     // Safety net: if cleaning the HTML lost most of the text, use the plain text
     if (pastedHTML && ['general', 'gmail', 'outlook', 'word', 'pdf'].includes(currentInputMode)) {
         const letters = t => (t.match(/[\p{L}\p{N}]/gu) || []).length;
         if (letters(intermediateMarkdown) < letters(plain) / 3) {
             intermediateMarkdown = normalizeGeneral(plain);
+            usedPlainFallback = true;
         }
     }
 
@@ -1635,6 +1996,7 @@ function runPipeline() {
         : 'No changes needed';
 
     renderOutput();
+    updateBench();
 }
 
 function renderOutput() {
@@ -1642,7 +2004,7 @@ function renderOutput() {
     const outputHtmlWrap = document.getElementById('output-html-wrap');
     const outputHtml = document.getElementById('output-html');
     const hint = document.getElementById('output-hint');
-    const copyBtn = document.getElementById('btn-copy');
+    document.getElementById('btn-copy').textContent = copyLabel();
 
     if (!intermediateMarkdown) return;
 
@@ -1673,13 +2035,11 @@ function renderOutput() {
         outputHtml.innerHTML = sanitizeHtml(formattedHTML);
         hint.classList.remove('hidden');
         hint.textContent = `Preview \u2014 Copy puts formatted HTML on your clipboard for ${OUTPUT_LABELS[currentOutputMode]}.`;
-        copyBtn.textContent = `Copy for ${OUTPUT_LABELS[currentOutputMode]}`;
     } else {
         outputText.classList.remove('hidden');
         outputHtmlWrap.classList.add('hidden');
         outputText.value = formattedOutput;
         hint.classList.add('hidden');
-        copyBtn.textContent = 'Copy';
     }
 }
 
@@ -1713,13 +2073,16 @@ async function copyOutput() {
 
 function showCopyFeedback(message) {
     const btn = document.getElementById('btn-copy');
-    const original = btn.textContent;
     btn.textContent = message;
-    btn.classList.add('copy-flash');
-    setTimeout(() => {
-        btn.textContent = original;
-        btn.classList.remove('copy-flash');
-    }, 1500);
+    copyCount++;
+    const lines = currentOutputMode === 'markdown' ? REMARKS.copiedMarkdown : REMARKS.copied;
+    say(pickRemark(lines, copyCount + (getPasteStats().pastes || 0)).replace('{app}', OUTPUT_LABELS[currentOutputMode]));
+    clearTimeout(showCopyFeedback.timer);
+    showCopyFeedback.timer = setTimeout(() => { btn.textContent = copyLabel(); }, 1500);
+}
+
+function copyLabel() {
+    return currentOutputMode === 'markdown' ? 'Copy' : `Copy for ${OUTPUT_LABELS[currentOutputMode]}`;
 }
 
 function clearAll() {
@@ -1778,6 +2141,7 @@ inputEl.addEventListener('paste', (e) => {
     // Reset suggestion state on every new paste so auto-detect runs fresh
     suggestionDismissed = false;
     suggestedMode = null;
+    whatsAppNames = null;
     incrementPasteCounter();
     setTimeout(() => {
         if (!autoSwitchSource()) runPipeline();
@@ -1796,11 +2160,19 @@ inputEl.addEventListener('input', (e) => {
     runPipeline();
 });
 
+// Edits made in the preview are what gets copied
+document.getElementById('output-html').addEventListener('input', (e) => {
+    formattedHTML = e.target.innerHTML;
+    formattedOutput = e.target.innerText;
+});
+
+setOutputMode(currentOutputMode, { automatic: true });
 applyOutputConstraints();
 updateThemeIcons();
+updateBench();
 renderPasteCounter();
 </script>
 <script>window.goatcounter = { path: function (p) { return location.host + p } }</script>
-<script data-goatcounter="https://coderkuttappan.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+<script data-goatcounter="https://coderkuttappan.goatcounter.com/count" async src="lib/goatcounter.js"></script>
 </body>
 </html>
