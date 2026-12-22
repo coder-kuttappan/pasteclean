@@ -1103,16 +1103,19 @@ function isDataTable(table) {
     grid.forEach(row => row.forEach((cell, c) => { if (cell?.textContent.trim()) textCols.add(c); }));
     if (textCols.size < 2) return false;
     const cells = [...table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td')];
-    if (cells.some(c => c.textContent.trim().split(/\s+/).length > 60)) return false;
 
-    // A drawn grid is a data table, even with two columns (Name | Priya):
-    // Outlook and Word tables have border="1" or side borders on their cells.
+    // A drawn grid is a data table, even with two columns (Name | Priya) or a
+    // long cell: Outlook and Word tables have border="1" or side borders on
+    // their cells. Newsletter layouts draw none, or turn every border off.
     const style = c => c.getAttribute('style') || '';
     const sideBorder = c => /border(-left|-right)?\s*:[^;]*\bsolid\b/i.test(style(c));
     const noBorder = c => /border(-left)?\s*:\s*none/i.test(style(c)) && /border(-right)?\s*:\s*none/i.test(style(c));
     const drawn = (parseInt(table.getAttribute('border') || '0', 10) > 0 && !cells.every(noBorder))
         || cells.filter(sideBorder).length * 2 >= cells.length;
     if (drawn) return true;
+
+    // Undrawn, a cell holding a whole message is layout
+    if (cells.some(c => c.textContent.trim().split(/\s+/).length > 60)) return false;
 
     // Otherwise 1-2 column tables are almost always layout in email HTML.
     // Only consider 3+ column tables with consistent structure as data,
@@ -1148,6 +1151,16 @@ function tableGrid(table) {
 // column, flatten cell content to one line, and make the first row the header
 function prepareDataTable(table) {
     const doc = table.ownerDocument;
+    // The GFM plugin converts a table only when nothing comes before its first
+    // row group, and otherwise keeps it as raw HTML, which shows as text. Google
+    // Docs tables carry a <colgroup>; a <caption> becomes a line above the table.
+    table.querySelectorAll(':scope > colgroup, :scope > col').forEach(el => el.remove());
+    table.querySelectorAll(':scope > caption').forEach(caption => {
+        const p = doc.createElement('p');
+        p.append(...caption.childNodes);
+        table.before(p);
+        caption.remove();
+    });
     const grid = tableGrid(table);
     const width = Math.max(0, ...grid.map(r => r.length));
     const rows = [...table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr')];
