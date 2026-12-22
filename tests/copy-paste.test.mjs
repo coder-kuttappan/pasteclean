@@ -18,6 +18,20 @@ const MESSAGES = {
         <div class="m_-12gmail_quote">On Monday Ravi wrote:<blockquote class="m_-12gmail_quote" style="border-left:1px solid #ccc">Older message</blockquote></div></div>`,
     outlook: mso(`<p class="MsoNormal">Dear Ravi,</p><p class="MsoNormal">Please <b>confirm</b> the date.</p>
         <div style="border:none;border-left:solid blue 1.5pt;padding:0cm 0cm 0cm 4pt"><p class="MsoNormal">Older message</p></div>`),
+    // Outlook on the web and new Outlook: plain lists, no Office markup
+    owa: `<div class="elementToProof" style="font-family:Aptos,Calibri,sans-serif;font-size:12pt">Dear Ravi,</div>
+        <div class="elementToProof">Please <b>confirm</b> the date.</div>
+        <ul><li><div class="elementToProof">Venue</div></li><li><div class="elementToProof">Catering</div></li></ul>`,
+    word: `<div xmlns:o="urn:schemas-microsoft-com:office:office"><h1 class="MsoHeading1">Dear Ravi,</h1>
+        <p class="MsoNormal">Please <b>confirm</b> the date.</p><p class="MsoNormal">Venue and catering are booked.</p></div>`,
+};
+// What each message must still say after the round trip, the source it should be
+// detected as, and whether it carries a quote
+const CHECKS = {
+    gmail: { mode: 'gmail', text: ['Dear Ravi,', 'confirm', 'Older message'], quote: true },
+    outlook: { mode: 'outlook', text: ['Dear Ravi,', 'confirm', 'Older message'], quote: true },
+    owa: { mode: 'general', text: ['Dear Ravi,', 'confirm', 'Venue', 'Catering'], list: true },
+    word: { mode: 'word', text: ['Dear Ravi,', 'confirm', 'Venue and catering'] },
 };
 
 const TYPES = { js: 'text/javascript', jpg: 'image/jpeg', woff2: 'font/woff2' };
@@ -38,7 +52,9 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-for (const [source, destination] of [['gmail', 'word'], ['gmail', 'outlook'], ['gmail', 'whatsapp'], ['outlook', 'gmail'], ['outlook', 'word'], ['outlook', 'whatsapp']]) {
+const PAIRS = [['gmail', 'word'], ['gmail', 'outlook'], ['gmail', 'whatsapp'], ['outlook', 'gmail'], ['outlook', 'word'], ['outlook', 'whatsapp'],
+    ['owa', 'gmail'], ['owa', 'word'], ['owa', 'whatsapp'], ['word', 'outlook'], ['word', 'gmail'], ['word', 'whatsapp']];
+for (const [source, destination] of PAIRS) {
     test(`copy from ${source}, paste into ${destination}`, { skip }, async () => {
         const context = await browser.newContext();
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
@@ -54,7 +70,8 @@ for (const [source, destination] of [['gmail', 'word'], ['gmail', 'outlook'], ['
         await page.click(`#out-${destination}`);
         await page.click('#input');
         await page.keyboard.press(`${mod}+v`);
-        await page.waitForFunction(s => currentInputMode === s, source, { timeout: 5000 });
+        const check = CHECKS[source];
+        await page.waitForFunction(m => currentInputMode === m && intermediateMarkdown, check.mode, { timeout: 5000 });
         await page.getByRole('button', { name: /^Copy/ }).click();
         await page.waitForTimeout(200);
 
@@ -63,12 +80,19 @@ for (const [source, destination] of [['gmail', 'word'], ['gmail', 'outlook'], ['
         await page.keyboard.press(`${mod}+v`);
         const { text, html } = await page.$eval('#e', e => ({ text: e.innerText, html: e.innerHTML }));
 
-        for (const t of ['Dear Ravi,', 'confirm', 'Older message']) assert.ok(text.includes(t), `lost "${t}" in: ${text}`);
+        let at = 0;
+        for (const t of check.text) {
+            const k = text.indexOf(t, at);
+            assert.ok(k >= 0, `lost or moved "${t}" in: ${text}`);
+            at = k + t.length;
+        }
         if (destination === 'whatsapp') {
             assert.match(text, /\*confirm\*/);
-            assert.match(text, /> Older message/);
+            if (check.quote) assert.match(text, /> Older message/);
+            if (check.list) assert.match(text, /^- Venue$/m);
         } else {
-            assert.match(html, /border-left/);
+            if (check.quote) assert.match(html, /border-left/);
+            if (check.list) assert.match(html, /<li/);
             assert.match(html, /<strong|<b[ >]|font-weight: ?(bold|700)/);
         }
         await context.close();

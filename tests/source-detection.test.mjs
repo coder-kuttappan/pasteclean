@@ -125,11 +125,11 @@ test('falls back to the plain text rather than showing nothing', async () => {
     assert.match(r.md, /must not vanish/);
 });
 
-test('Gmail signature is removed, or kept on request', async () => {
+test('Gmail signature is kept, or removed on request', async () => {
     const html = GMAIL + '<div class="m_-1gmail_signature">Asha, Manager</div>';
-    assert.doesNotMatch((await paste('x', html)).md, /Manager/);
-    await page.click('#keep-signature');
-    assert.match(await page.evaluate(() => intermediateMarkdown), /Manager/);
+    assert.match((await paste('x', html)).md, /Manager/);
+    await page.click('#remove-signature');
+    assert.doesNotMatch(await page.evaluate(() => intermediateMarkdown), /Manager/);
 });
 test('WhatsApp names and times are optional', async () => {
     await paste('[10:32, 22/12/2026] Asha: One\n[10:33, 22/12/2026] Ravi: Two');
