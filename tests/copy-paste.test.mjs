@@ -1,0 +1,73 @@
+// The manual check, automated: select and copy a rendered message, paste it into
+// Paste Clean, press Copy, paste into a rich text editor. Uses the system
+// clipboard, so it only runs on GitHub (or with CLIPBOARD_TESTS=1).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+
+const skip = !(process.env.CI || process.env.CLIPBOARD_TESTS) && 'would overwrite your clipboard';
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+const mso = b => `<div xmlns:o="urn:schemas-microsoft-com:office:office">${b}</div>`;
+
+const MESSAGES = {
+    gmail: `<div style="font:0.875rem Arial"><div>Dear Ravi,</div>
+        <table><tbody><tr><td><span data-hovercard-id="asha@example.com">Asha Test</span></td><td>Thu 10 Dec</td></tr><tr><td>to ravi</td><td></td></tr></tbody></table>
+        <div>Please <b>confirm</b> the date.</div>
+        <div class="m_-12gmail_quote">On Monday Ravi wrote:<blockquote class="m_-12gmail_quote" style="border-left:1px solid #ccc">Older message</blockquote></div></div>`,
+    outlook: mso(`<p class="MsoNormal">Dear Ravi,</p><p class="MsoNormal">Please <b>confirm</b> the date.</p>
+        <div style="border:none;border-left:solid blue 1.5pt;padding:0cm 0cm 0cm 4pt"><p class="MsoNormal">Older message</p></div>`),
+};
+
+let server, base, browser;
+before(async () => {
+    if (skip) return;
+    const index = await readFile(new URL('../index.html', import.meta.url));
+    server = createServer((req, res) => {
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        const name = req.url.slice(1);
+        res.end(name === 'editor' ? '<div id="e" contenteditable style="min-height:200px"></div>'
+            : MESSAGES[name] ? `<!doctype html><body>${MESSAGES[name]}` : index);
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${server.address().port}/`;
+    browser = await chromium.launch({ channel: 'chrome' });
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+for (const [source, destination] of [['gmail', 'word'], ['gmail', 'outlook'], ['gmail', 'whatsapp'], ['outlook', 'gmail'], ['outlook', 'word'], ['outlook', 'whatsapp']]) {
+    test(`copy from ${source}, paste into ${destination}`, { skip }, async () => {
+        const context = await browser.newContext();
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+        const page = await context.newPage();
+        await page.route(/goatcounter|gc\.zgo\.at/, r => r.abort());
+
+        await page.goto(base + source);
+        await page.keyboard.press(`${mod}+a`);
+        await page.keyboard.press(`${mod}+c`);
+
+        await page.goto(base);
+        await page.click(`#out-${destination}`);
+        await page.click('#input');
+        await page.keyboard.press(`${mod}+v`);
+        await page.waitForFunction(s => currentInputMode === s, source, { timeout: 5000 });
+        await page.getByRole('button', { name: /^Copy/ }).click();
+        await page.waitForTimeout(200);
+
+        await page.goto(base + 'editor');
+        await page.click('#e');
+        await page.keyboard.press(`${mod}+v`);
+        const { text, html } = await page.$eval('#e', e => ({ text: e.innerText, html: e.innerHTML }));
+
+        for (const t of ['Dear Ravi,', 'confirm', 'Older message']) assert.ok(text.includes(t), `lost "${t}" in: ${text}`);
+        if (destination === 'whatsapp') {
+            assert.match(text, /\*confirm\*/);
+            assert.match(text, /> Older message/);
+        } else {
+            assert.match(html, /border-left/);
+            assert.match(html, /<strong|<b[ >]|font-weight: ?(bold|700)/);
+        }
+        await context.close();
+    });
+}
