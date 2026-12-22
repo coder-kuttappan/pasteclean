@@ -941,7 +941,10 @@ function looksLikeEmailHtml(html) {
 function normalizeGeneral(text, { keepBreaks = false } = {}) {
     let r = text;
     r = fixMojibake(r);
-    r = r.replace(/[\u200B\u200C\u200D\uFEFF]/g, '');
+    r = r.replace(/[\u200B\uFEFF]/g, '');
+    // Joiners shape Indian scripts, Persian and emoji such as 👨‍👩‍👧: keep them
+    // after a letter, mark or emoji, and drop only stray ones
+    r = r.replace(/(^|[^\p{L}\p{M}\p{Extended_Pictographic}\uFE0F\u{1F3FB}-\u{1F3FF}])[\u200C\u200D]+/gu, '$1');
     r = r.replace(/\u00A0/g, ' ');
     r = r.split('\n').map((line, i, all) => {
         const [, indent, content] = line.match(/^(\s*)(.*)/);
@@ -1111,6 +1114,12 @@ function normalizeMSO(html, source) {
     doc.querySelectorAll('o\\:p').forEach(el => {
         while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
         el.parentNode.removeChild(el);
+    });
+
+    // Outlook writes the space after "Name:" as a span holding only &nbsp;,
+    // which the empty-span cleanup below would remove: keep it as a space
+    doc.querySelectorAll('span[style*="mso-spacerun"]').forEach(el => {
+        if (!el.textContent.trim() && !el.children.length) el.replaceWith(doc.createTextNode(' '));
     });
 
     doc.querySelectorAll('[style]').forEach(el => {
@@ -1886,8 +1895,16 @@ function formatWord(md) {
     return { text: md, html: html, copyMode: 'rich' };
 }
 
+// WhatsApp has no escape character, so Markdown's backslash escapes would show,
+// and an escaped asterisk could still be read as italics. Outside code, each
+// escaped character waits as a private-use stand-in and comes back plain.
+const WA_ESCAPED = /\\([\\`*_{}\[\]()#+\-.!>|~<])/g;
+const waHide = t => t.split(/(```[\s\S]*?```|(?<!\\)`[^`\n]*`)/).map((part, i) => i % 2 ? part
+    : part.replace(WA_ESCAPED, (_, c) => String.fromCharCode(0xE000 + c.charCodeAt(0)))).join('');
+const waShow = t => t.replace(/[\uE000-\uE07F]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xE000));
+
 function formatWhatsApp(md) {
-    let text = md;
+    let text = waHide(md);
 
     // Convert headings to *bold* lines
     text = text.replace(/^#{1,6}\s+(.+)$/gm, (_, t) => `\u0001${t.replace(/\*\*|__/g, '')}\u0001`);
@@ -1910,11 +1927,12 @@ function formatWhatsApp(md) {
     text = text.replace(/(?<!`)``(?!`)(.+?)(?<!`)``(?!`)/g, '```$1```');
     text = text.replace(/(?<!`)`(?!`)(.+?)(?<!`)`(?!`)/g, '```$1```');
 
+    // Convert images: ![alt](url) → [Image: alt]. Before links, which would
+    // otherwise take the [alt](url) part and leave a stray "!"
+    text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
+
     // Convert links: [text](url) → text (url)
     text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)');
-
-    // Convert images: ![alt](url) → [Image: alt]
-    text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
 
     // Quotes: WhatsApp supports "> text" but not nesting, so flatten to one level
     text = text.replace(/^(?:>[ \t]*)+(.*)$/gm, (_, t) => t.trim() ? `> ${t}` : '');
@@ -1926,7 +1944,7 @@ function formatWhatsApp(md) {
     // Clean up multiple blank lines
     text = text.replace(/\n{3,}/g, '\n\n');
 
-    return { text: text.trim(), html: null, copyMode: 'text' };
+    return { text: waShow(text.trim()), html: null, copyMode: 'text' };
 }
 
 // ============================================================================
