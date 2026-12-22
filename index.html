@@ -123,6 +123,7 @@
             <button onclick="setInputMode('general')" id="in-general" class="tab-active px-3 py-1.5 rounded-lg text-sm font-medium transition-all">General</button>
             <button onclick="setInputMode('outlook')" id="in-outlook" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Outlook</button>
             <button onclick="setInputMode('gmail')" id="in-gmail" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Gmail</button>
+            <button onclick="setInputMode('whatsapp')" id="in-whatsapp" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">WhatsApp</button>
             <button onclick="setInputMode('word')" id="in-word" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Word</button>
             <button onclick="setInputMode('pdf')" id="in-pdf" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">PDF</button>
             <button onclick="setInputMode('excel')" id="in-excel" class="tab-inactive px-3 py-1.5 rounded-lg text-sm font-medium transition-all">Excel / Sheets</button>
@@ -230,7 +231,7 @@
 // CONFIG
 // ============================================================================
 
-const INPUT_MODES = ['general', 'outlook', 'gmail', 'word', 'pdf', 'excel', 'markdown'];
+const INPUT_MODES = ['general', 'outlook', 'gmail', 'whatsapp', 'word', 'pdf', 'excel', 'markdown'];
 const OUTPUT_MODES = ['markdown', 'outlook', 'gmail', 'word', 'whatsapp'];
 
 // Input→Output conflicts: when input is X, hide X from output
@@ -239,12 +240,14 @@ const INPUT_OUTPUT_CONFLICTS = {
     gmail: ['gmail'],
     word: ['word'],
     markdown: ['markdown'],
+    whatsapp: ['whatsapp'],
 };
 
 const INPUT_LABELS = {
     general: 'General',
     outlook: 'Outlook',
     gmail: 'Gmail',
+    whatsapp: 'WhatsApp',
     word: 'Word',
     pdf: 'PDF',
     excel: 'Excel / Sheets',
@@ -272,6 +275,8 @@ let formattedOutput = '';
 let formattedHTML = '';
 let suggestedMode = null;
 let suggestionDismissed = false;
+let sourceIsAutomatic = true; // false once the user picks a source themselves
+let bannerTimer = null;
 
 // ============================================================================
 // THEME
@@ -301,8 +306,9 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e)
 // UI — MODE SWITCHING
 // ============================================================================
 
-function setInputMode(mode) {
+function setInputMode(mode, { automatic = false } = {}) {
     currentInputMode = mode;
+    sourceIsAutomatic = automatic;
     suggestionDismissed = false;
     suggestedMode = null;
     hideSuggestionBanner();
@@ -378,6 +384,7 @@ function showSuggestionBanner(detected) {
     const text = document.getElementById('suggestion-text');
     text.textContent = `This looks like ${INPUT_LABELS[detected]} text.`;
     document.getElementById('suggestion-accept').textContent = `Switch to ${INPUT_LABELS[detected]}`;
+    clearTimeout(bannerTimer);
     banner.classList.remove('hidden', 'banner-exit');
     banner.classList.add('banner-enter');
 }
@@ -387,11 +394,33 @@ function hideSuggestionBanner() {
     if (!banner.classList.contains('hidden')) {
         banner.classList.remove('banner-enter');
         banner.classList.add('banner-exit');
-        setTimeout(() => {
+        bannerTimer = setTimeout(() => {
             banner.classList.add('hidden');
             banner.classList.remove('banner-exit');
         }, 200);
     }
+}
+
+// On paste, switch source without asking, but only when the evidence is clear,
+// the user hasn't picked a source, and it wouldn't hide their chosen destination.
+function autoSwitchSource() {
+    if (!sourceIsAutomatic) return false;
+    const detected = detectSource(pastedHTML, pastedPlain);
+    const target = detected && isSureSource(detected, pastedHTML, pastedPlain) ? detected : 'general';
+    if (target === currentInputMode) return false;
+    if ((INPUT_OUTPUT_CONFLICTS[target] || []).includes(currentOutputMode)) return false;
+
+    setInputMode(target, { automatic: true });
+    if (target !== 'general') {
+        suggestedMode = 'general';
+        document.getElementById('suggestion-text').textContent = `Detected ${INPUT_LABELS[target]} text.`;
+        document.getElementById('suggestion-accept').textContent = 'Use General instead';
+        const banner = document.getElementById('suggestion-banner');
+        clearTimeout(bannerTimer);
+        banner.classList.remove('hidden', 'banner-exit');
+        banner.classList.add('banner-enter');
+    }
+    return true;
 }
 
 function acceptSuggestion() {
@@ -409,20 +438,52 @@ function dismissSuggestion() {
 // AUTO-DETECT — Source detection from HTML and plain text signals
 // ============================================================================
 
+// Gmail prefixes class names when showing a thread (m_123gmail_quote), and plain
+// messages have no classes, only its link attribute or default inline font.
+const GMAIL_HTML = /class="?[^">]*gmail_|data-smartmail|googlequote|data-saferedirecturl|data-hovercard-id|class="?[^">]*\ba3s\b|color: ?rgb\(34, ?34, ?34\);[^">]*font-family: ?Arial, ?Helvetica, ?sans-serif; ?font-size: ?small/i;
+const MSO_HTML = /class="?[^">]*Mso|<o:p>|xmlns:o="urn:schemas-microsoft-com/i;
+const EXCEL_HTML = /xmlns:x="urn:schemas-microsoft-com:office:excel"|ProgId.*Excel/i;
+
+// "[10:32, 22/12/2026] Asha: ", "[22/12/26, 10:32:15 AM] Asha: " or the chat
+// export form "22/12/26, 10:32 - Asha: "
+const WHATSAPP_DATE = '\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{1,4}';
+const WHATSAPP_TIME = '\\d{1,2}[:.]\\d{2}(?:[:.]\\d{2})?(?: ?[ap]\\.?m\\.?)?';
+const WHATSAPP_PREFIX = new RegExp(
+    `^(?:\\[(?:${WHATSAPP_TIME}, ${WHATSAPP_DATE}|${WHATSAPP_DATE}, ${WHATSAPP_TIME})\\] |${WHATSAPP_DATE}, ${WHATSAPP_TIME} - )([^:\\n]{1,60}): ?`, 'i');
+
+function cleanWhatsAppChars(text) {
+    return text.replace(/\r\n?/g, '\n').replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[\u00A0\u202F]/g, ' ');
+}
+
+function isSureSource(source, html, plain) {
+    switch (source) {
+        case 'whatsapp': return true;
+        case 'gmail': return GMAIL_HTML.test(html);
+        case 'outlook':
+        case 'word': return MSO_HTML.test(html);
+        case 'excel': return EXCEL_HTML.test(html);
+        default: return false;
+    }
+}
+
 function detectSource(html, plain) {
+    if (plain && WHATSAPP_PREFIX.test(cleanWhatsAppChars(plain).trimStart())) {
+        return 'whatsapp';
+    }
+
     if (html) {
         // 1. Explicit app namespaces (highest confidence)
-        if (/xmlns:x="urn:schemas-microsoft-com:office:excel"|ProgId.*Excel/i.test(html)) {
+        if (EXCEL_HTML.test(html)) {
             return 'excel';
         }
 
         // 2. Gmail: check before MSO because Gmail can wrap Outlook-authored emails
-        if (/class="?gmail_|data-smartmail|googlequote/i.test(html)) {
+        if (GMAIL_HTML.test(html)) {
             return 'gmail';
         }
 
         // 3. Word vs Outlook (both produce MSO markup)
-        if (/class="?Mso|<o:p>|xmlns:o="urn:schemas-microsoft-com/i.test(html)) {
+        if (MSO_HTML.test(html)) {
             if (/class="?MsoHeading|class="?MsoToc|ProgId.*Word/i.test(html)) {
                 return 'word';
             }
@@ -514,16 +575,19 @@ function looksLikeEmailHtml(html) {
 // INPUT NORMALIZERS
 // ============================================================================
 
-function normalizeGeneral(text) {
+// keepBreaks: keep Markdown hard breaks (two trailing spaces) that came from a
+// real <br>, so From/Sent/To/Subject lines don't run together in HTML output.
+function normalizeGeneral(text, { keepBreaks = false } = {}) {
     let r = text;
     r = fixMojibake(r);
     r = r.replace(/[\u200B\u200C\u200D\uFEFF]/g, '');
     r = r.replace(/\u00A0/g, ' ');
-    r = r.split('\n').map(line => {
-        const m = line.match(/^(\s*)(.*)/);
-        return m[1] + m[2].replace(/ {2,}/g, ' ');
+    r = r.split('\n').map((line, i, all) => {
+        const [, indent, content] = line.match(/^(\s*)(.*)/);
+        const isBreak = keepBreaks && / {2,}$/.test(line) && content.trim()
+            && /[^\s>]/.test(all[i + 1] || '');
+        return (indent + content.replace(/ {2,}/g, ' ')).trimEnd() + (isBreak ? '  ' : '');
     }).join('\n');
-    r = r.split('\n').map(l => l.trimEnd()).join('\n');
     r = r.replace(/\n{3,}/g, '\n\n');
     return r.trim();
 }
@@ -531,7 +595,12 @@ function normalizeGeneral(text) {
 function normalizeHtmlGeneral(html) {
     const cleaned = cleanEmailHtml(html);
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
+}
+
+// True for "0" and "0px", not for sizes like "0.875rem" (Gmail's normal text)
+function isZeroSize(el) {
+    return !!el.style.fontSize && parseFloat(el.style.fontSize) === 0;
 }
 
 function cleanEmailHtml(html) {
@@ -554,11 +623,17 @@ function cleanEmailHtml(html) {
     // Remove hidden elements
     doc.querySelectorAll('[style]').forEach(el => {
         const style = el.getAttribute('style') || '';
-        if (/display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0/i.test(style)) {
+        if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) {
+            el.remove();
+        } else if (isZeroSize(el) && !Array.from(el.querySelectorAll('[style]')).some(c => c.style.fontSize && !isZeroSize(c))) {
+            // Zero-size wrappers around normal-size text are a common email layout trick
             el.remove();
         }
     });
     doc.querySelectorAll('[hidden]').forEach(el => el.remove());
+
+    // Must run before inline styles are stripped: the border is the only marker
+    convertQuoteBorders(doc);
 
     // Unwrap layout tables (role=presentation, single-column, or width-constrained email wrappers)
     unwrapLayoutTables(doc);
@@ -577,14 +652,40 @@ function cleanEmailHtml(html) {
         }
     });
 
-    // Remove truly empty elements (no text, no images)
+    // Remove truly empty elements (no text, images or dividers)
     doc.querySelectorAll('span, div, p, td, tr, table').forEach(el => {
-        if (!el.textContent.trim() && !el.querySelector('img')) {
+        if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.remove();
         }
     });
 
     return doc.body.innerHTML;
+}
+
+// Outlook marks quoted replies with borders, not <blockquote>: a line down the
+// left of the quoted text, or a line above the From/Sent/To/Subject block.
+function convertQuoteBorders(doc) {
+    const hasBorder = (el, side) => {
+        const style = el.style[`border${side}Style`];
+        return !!style && !['none', 'hidden', 'initial'].includes(style)
+            && parseFloat(el.style[`border${side}Width`]) !== 0;
+    };
+
+    // Reverse order so nested quotes are converted before their parents
+    Array.from(doc.querySelectorAll('div[style]')).reverse().forEach(div => {
+        if (!div.textContent.trim()) return;
+        const left = hasBorder(div, 'Left');
+        const top = hasBorder(div, 'Top');
+        if (hasBorder(div, 'Right') || hasBorder(div, 'Bottom')) return;
+
+        if (left && !top) {
+            const quote = doc.createElement('blockquote');
+            while (div.firstChild) quote.appendChild(div.firstChild);
+            div.replaceWith(quote);
+        } else if (top && !left) {
+            div.before(doc.createElement('hr'));
+        }
+    });
 }
 
 function unwrapLayoutTables(doc) {
@@ -680,7 +781,7 @@ function normalizeMSO(html, source) {
 
     doc.querySelectorAll('[class]').forEach(el => el.removeAttribute('class'));
     doc.querySelectorAll('span').forEach(el => {
-        if (!el.textContent.trim() && !el.querySelector('img')) {
+        if (!el.textContent.trim() && !el.querySelector('img, hr')) {
             el.parentNode.removeChild(el);
         }
     });
@@ -689,12 +790,11 @@ function normalizeMSO(html, source) {
     // Safe for actual MSO content (only removes non-content elements)
     const cleaned = cleanEmailHtml(doc.body.innerHTML);
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
 }
 
 function convertMsoListsToReal(doc, listParas) {
     let currentList = null;
-    let lastParent = null;
 
     listParas.forEach(para => {
         const text = para.textContent.trim();
@@ -702,10 +802,10 @@ function convertMsoListsToReal(doc, listParas) {
         const listTag = isNumbered ? 'ol' : 'ul';
 
         const parent = para.parentNode;
-        if (!currentList || lastParent !== parent || currentList.tagName.toLowerCase() !== listTag) {
+        // Only join the list directly above; otherwise text between lists is reordered
+        if (!currentList || currentList.nextElementSibling !== para || currentList.tagName.toLowerCase() !== listTag) {
             currentList = doc.createElement(listTag);
             parent.insertBefore(currentList, para);
-            lastParent = parent;
         }
 
         const li = doc.createElement('li');
@@ -739,7 +839,66 @@ function normalizeGmail(html) {
     const cleaned = cleanEmailHtml(doc.body.innerHTML);
 
     const md = htmlToMarkdown(cleaned);
-    return normalizeGeneral(md);
+    return normalizeGeneral(md, { keepBreaks: true });
+}
+
+// WhatsApp puts a time and name before each message when several are copied.
+// Times are dropped. Names are kept only if more than one person is talking.
+function normalizeWhatsApp(text) {
+    const messages = [];
+    for (const line of fixMojibake(cleanWhatsAppChars(text)).trim().split('\n')) {
+        const m = line.match(WHATSAPP_PREFIX);
+        if (m) messages.push({ name: m[1].trim(), lines: [line.slice(m[0].length)] });
+        else if (messages.length) messages[messages.length - 1].lines.push(line);
+        else messages.push({ name: null, lines: [line] });
+    }
+    const showNames = new Set(messages.map(m => m.name).filter(Boolean)).size > 1;
+    const escape = t => t.replace(/([\\*_`[\]<])/g, '\\$1');
+
+    return messages.map(({ name, lines }) => {
+        const body = whatsAppToMarkdown(lines.join('\n').trim());
+        if (!showNames || !name) return body;
+        const startsWithBlock = /^(?:[-*>] |\d+\. |```)/.test(body);
+        return `**${escape(name)}:**${startsWithBlock ? '\n\n' : ' '}${body}`;
+    }).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function whatsAppToMarkdown(text) {
+    // Set code and links aside so their symbols aren't read as formatting
+    const kept = [];
+    const keep = t => `\u0002${kept.push(t) - 1}\u0002`;
+    let r = text
+        .replace(/```([\s\S]+?)```/g, (_, c) => keep(c.includes('\n') ? `\n\`\`\`\n${c.trim()}\n\`\`\`\n` : `\`${c.trim()}\``))
+        .replace(/`([^`\n]+)`/g, (_, c) => keep(`\`${c}\``))
+        .replace(/https?:\/\/[^\s<>]+/g, u => keep(u));
+
+    const bullet = /^\s*[*-] +(?=\S)/;
+    r = r.split('\n').map(line => line.replace(bullet, '\u0003')).join('\n');
+
+    // Markers only count at word edges, so 5*3*2 and snake_case are left alone
+    const mark = (ch, out) => {
+        const c = ch === '*' ? '\\*' : ch;
+        r = r.replace(new RegExp(`(^|[^\\p{L}\\p{N}${c}])${c}(?=\\S)([^${c}\\n]*[^\\s${c}])${c}(?![\\p{L}\\p{N}${c}])`, 'gmu'), `$1${out}$2${out}`);
+    };
+    mark('*', '\u0004');
+    mark('_', '\u0005');
+    mark('~', '\u0006');
+
+    // Anything still here is literal text, not Markdown or HTML
+    r = r.replace(/([\\*_`[\]<~])/g, '\\$1').replace(/^(#{1,6} |[+=-]+\s*$)/gm, '\\$1');
+    r = r.replace(/\u0003/g, '- ').replace(/\u0004/g, '**').replace(/\u0005/g, '*').replace(/\u0006/g, '~~');
+
+    // Every line break in a chat is deliberate, so keep it
+    const kind = l => /^- /.test(l) ? 'list' : /^\d+\. /.test(l) ? 'list' : /^> /.test(l) ? 'quote' : 'text';
+    const lines = r.split('\n').map(l => l.trimEnd());
+    r = lines.map((l, i) => {
+        const next = lines[i + 1];
+        if (!l || !next) return l;
+        if (kind(l) !== kind(next)) return l + '\n';
+        return kind(l) === 'list' ? l : l + '  ';
+    }).join('\n');
+
+    return r.replace(/\u0002(\d+)\u0002/g, (_, i) => kept[i]);
 }
 
 function normalizePDF(text, opts = {}) {
@@ -1207,6 +1366,7 @@ function htmlToMarkdown(html) {
         codeBlockStyle: 'fenced',
         bulletListMarker: '-',
         emDelimiter: '*',
+        hr: '---',
     });
 
     if (typeof turndownPluginGfm !== 'undefined') {
@@ -1345,15 +1505,17 @@ function formatWhatsApp(md) {
     let text = md;
 
     // Convert headings to *bold* lines
-    text = text.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
+    text = text.replace(/^#{1,6}\s+(.+)$/gm, (_, t) => `\u0001${t.replace(/\*\*|__/g, '')}\u0001`);
 
-    // Convert bold: **text** or __text__ → *text*
-    text = text.replace(/\*\*(.+?)\*\*/g, '*$1*');
-    text = text.replace(/__(.+?)__/g, '*$1*');
+    // Convert bold: **text** or __text__ → *text*. \u0001 stands in for the
+    // asterisk until italics are done, or bold would be read as italic.
+    text = text.replace(/\*\*(.+?)\*\*/g, '\u0001$1\u0001');
+    text = text.replace(/__(.+?)__/g, '\u0001$1\u0001');
 
     // Convert italic: *text* or _text_ → _text_
     // Must run after bold conversion. Match single * not preceded/followed by *
     text = text.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '_$1_');
+    text = text.replace(/\u0001/g, '*');
 
     // Convert strikethrough: ~~text~~ → ~text~
     text = text.replace(/~~(.+?)~~/g, '~$1~');
@@ -1369,9 +1531,9 @@ function formatWhatsApp(md) {
     // Convert images: ![alt](url) → [Image: alt]
     text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
 
-    // Convert blockquotes: > text → (keep as-is, WhatsApp doesn't have quotes)
-    // Just remove the > prefix
-    text = text.replace(/^>\s?/gm, '');
+    // Quotes: WhatsApp supports "> text" but not nesting, so flatten to one level
+    text = text.replace(/^(?:>[ \t]*)+(.*)$/gm, (_, t) => t.trim() ? `> ${t}` : '');
+    text = text.replace(/[ \t]+$/gm, '');
 
     // Convert horizontal rules
     text = text.replace(/^[-*_]{3,}$/gm, '———');
@@ -1434,6 +1596,9 @@ function runPipeline() {
         case 'excel':
             intermediateMarkdown = normalizeExcel(pastedHTML, plain);
             break;
+        case 'whatsapp':
+            intermediateMarkdown = normalizeWhatsApp(plain);
+            break;
         case 'markdown':
             intermediateMarkdown = normalizeMarkdownInput(plain);
             break;
@@ -1441,6 +1606,14 @@ function runPipeline() {
             intermediateMarkdown = (pastedHTML && hasSignificantHtml(pastedHTML))
                 ? normalizeHtmlGeneral(pastedHTML)
                 : normalizeGeneral(plain);
+    }
+
+    // Safety net: if cleaning the HTML lost most of the text, use the plain text
+    if (pastedHTML && ['general', 'gmail', 'outlook', 'word', 'pdf'].includes(currentInputMode)) {
+        const letters = t => (t.match(/[\p{L}\p{N}]/gu) || []).length;
+        if (letters(intermediateMarkdown) < letters(plain) / 3) {
+            intermediateMarkdown = normalizeGeneral(plain);
+        }
     }
 
     // Auto-detect: always run on paste, suggest if detected source differs
@@ -1607,11 +1780,12 @@ inputEl.addEventListener('paste', (e) => {
     suggestedMode = null;
     incrementPasteCounter();
     setTimeout(() => {
-        runPipeline();
+        if (!autoSwitchSource()) runPipeline();
     }, 10);
 });
 
-inputEl.addEventListener('input', () => {
+inputEl.addEventListener('input', (e) => {
+    if (e.inputType === 'insertFromPaste') return; // the paste handler runs next
     // If input was cleared, reset HTML state so stale data doesn't linger
     if (!inputEl.value.trim()) {
         pastedHTML = '';
