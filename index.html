@@ -1201,6 +1201,20 @@ function normalizeMSO(html, source) {
     }
     commentsToRemove.forEach(c => c.parentNode.removeChild(c));
 
+    // Read each Outlook/Word list paragraph's level and marker now: both live
+    // in mso- styles, which are stripped next. The marker (·, o, 1., a.) sits in
+    // a span of its own, so take it out of the text.
+    const listParas = [...doc.querySelectorAll('p[style*="mso-list"], [class*="MsoList"]')];
+    listParas.forEach(para => {
+        const m = (para.getAttribute('style') || '').match(/mso-list:\s*l(\d+)\s+level(\d+)/i);
+        para.dataset.level = m ? m[2] : '1';
+        const ignore = para.querySelector('span[style*="mso-list:Ignore" i], span[style*="mso-list: Ignore" i]');
+        if (ignore) {
+            para.dataset.marker = ignore.textContent.replace(/[\s\u00A0]+/g, '');
+            ignore.remove();
+        }
+    });
+
     doc.querySelectorAll('o\\:p').forEach(el => {
         while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
         el.parentNode.removeChild(el);
@@ -1224,7 +1238,6 @@ function normalizeMSO(html, source) {
         }
     });
 
-    const listParas = doc.querySelectorAll('.MsoListParagraph, [class*="MsoList"]');
     if (listParas.length > 0) {
         convertMsoListsToReal(doc, listParas);
     }
@@ -1253,33 +1266,59 @@ function normalizeMSO(html, source) {
     return normalizeGeneral(md, { keepBreaks: true });
 }
 
+// Rebuild Outlook/Word list paragraphs as real, nested lists. Items join the
+// list directly above (blank paragraphs in between are dropped); anything else
+// in between starts a new list, which keeps the item's own number.
 function convertMsoListsToReal(doc, listParas) {
-    let currentList = null;
+    const isEmpty = el => el.tagName === 'P' && !el.textContent.replace(/\u00A0/g, ' ').trim() && !el.querySelector('img');
+    let stack = []; // open lists, outermost first: { list, level }
 
     listParas.forEach(para => {
-        const text = para.textContent.trim();
-        const isNumbered = /^\d+[.)]\s/.test(text) || /level\d.*decimal/i.test(para.getAttribute('style') || '');
-        const listTag = isNumbered ? 'ol' : 'ul';
+        const level = parseInt(para.dataset.level || '1', 10);
+        let marker = para.dataset.marker;
+        if (marker === undefined) {
+            // No marker span: the marker is typed at the start of the text
+            const typed = para.textContent.match(/^[\s\u00A0]*([•·○►▪▸‣–\-]|\(?[0-9a-zA-Z]{1,4}[.)])[\s\u00A0]+/);
+            marker = typed ? typed[1] : '';
+            if (typed) {
+                const first = [...para.childNodes].find(n => n.textContent.trim());
+                if (first?.nodeType === 3) first.textContent = first.textContent.replace(/^[\s\u00A0]*([•·○►▪▸‣–\-]|\(?[0-9a-zA-Z]{1,4}[.)])[\s\u00A0]+/, '');
+            }
+        }
+        const numbered = /^\(?[0-9a-zA-Z]{1,4}[.)]$/.test(marker);
+        const tag = numbered ? 'ol' : 'ul';
+        const startAt = /^\d+[.)]$/.test(marker) ? parseInt(marker, 10) : 1;
 
-        const parent = para.parentNode;
-        // Only join the list directly above; otherwise text between lists is reordered
-        if (!currentList || currentList.nextElementSibling !== para || currentList.tagName.toLowerCase() !== listTag) {
-            currentList = doc.createElement(listTag);
-            parent.insertBefore(currentList, para);
+        let prev = para.previousElementSibling;
+        const gaps = [];
+        while (prev && isEmpty(prev)) { gaps.push(prev); prev = prev.previousElementSibling; }
+        if (!stack.length || prev !== stack[0].list) stack = [];
+        else gaps.forEach(g => g.remove());
+
+        while (stack.length && stack[stack.length - 1].level > level) stack.pop();
+        let top = stack[stack.length - 1];
+        const newList = () => {
+            const list = doc.createElement(tag);
+            if (startAt > 1) list.setAttribute('start', startAt);
+            return list;
+        };
+        if (!top || top.level < level) {
+            const list = newList();
+            if (top) (top.list.lastElementChild || top.list).appendChild(list);
+            else para.parentNode.insertBefore(list, para);
+            top = { list, level };
+            stack.push(top);
+        } else if (top.list.tagName.toLowerCase() !== tag) {
+            const list = newList();
+            top.list.after(list);
+            if (stack.length === 1) stack[0].list = list;
+            top.list = list;
         }
 
         const li = doc.createElement('li');
-        let content = para.innerHTML;
-        const tempDiv = doc.createElement('div');
-        tempDiv.innerHTML = content;
-        const firstText = tempDiv.firstChild;
-        if (firstText && firstText.nodeType === 3) {
-            firstText.textContent = firstText.textContent.replace(/^[\s\u00A0]*[•·○►▪▸‣–\-]\s*/, '');
-            firstText.textContent = firstText.textContent.replace(/^[\s\u00A0]*\d+[.)]\s*/, '');
-        }
-        li.innerHTML = tempDiv.innerHTML;
-        currentList.appendChild(li);
-        parent.removeChild(para);
+        li.innerHTML = para.innerHTML;
+        top.list.appendChild(li);
+        para.remove();
     });
 }
 

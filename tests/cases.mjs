@@ -25,14 +25,11 @@ for (let k = 1; k <= 24; k++) thread = `<div dir="ltr">Reply ${k}: point number 
 export const CASES = [
     // ---- Classic Outlook ----
     { name: 'Outlook nested bullets', html: mso(P('Hi Meera,') + P('Plan for the launch:') + msoLi(1, 1, 'Venue') + msoLi(2, 1, 'Book the hall in Indiranagar') + msoLi(3, 1, 'Confirm the projector') + msoLi(2, 2, 'Arrange parking') + msoLi(1, 2, 'Catering') + P('Thanks,') + P('Kiran')),
-        expect: { inOrder: ['Plan for the launch', 'Venue', 'Book the hall in Indiranagar', 'Confirm the projector', 'Arrange parking', 'Catering', 'Kiran'], absent: ['·'], depth: 3, mode: 'outlook' },
-        todo: 'report #8 and #10: bullet character leaks, levels flatten' },
+        expect: { inOrder: ['Plan for the launch', 'Venue', 'Book the hall in Indiranagar', 'Confirm the projector', 'Arrange parking', 'Catering', 'Kiran'], absent: ['·'], depth: 3, mode: 'outlook' }, },
     { name: 'Outlook numbered list split by a paragraph', html: mso(P('Steps:') + msoLi(1, 1, 'Open the portal', true) + msoLi(1, 2, 'Download the form', true) + P('Note: the form changed last week.') + msoLi(1, 3, 'Sign and upload it', true) + msoLi(1, 4, 'Email the receipt', true)),
-        expect: { inOrder: ['Open the portal', 'Download the form', 'Note: the form changed last week.', 'Sign and upload it', 'Email the receipt'], absent: ['1.Open', '3.Sign'], mode: 'outlook' },
-        todo: 'report #8: numbers repeat and restart' },
+        expect: { inOrder: ['Open the portal', 'Download the form', 'Note: the form changed last week.', 'Sign and upload it', 'Email the receipt'], absent: ['1.Open', '3.Sign'], mode: 'outlook' }, },
     { name: 'Outlook mixed list levels', html: mso(msoLi(1, 1, 'Phase one', true) + msoLi(2, 1, 'Collect data') + msoLi(2, 2, 'Clean data') + msoLi(1, 2, 'Phase two', true) + msoLi(2, 1, 'Model')),
-        expect: { inOrder: ['Phase one', 'Collect data', 'Clean data', 'Phase two', 'Model'], depth: 2 },
-        todo: 'report #10: levels flatten' },
+        expect: { inOrder: ['Phase one', 'Collect data', 'Clean data', 'Phase two', 'Model'], depth: 2 }, },
     { name: 'Outlook inline replies in colour', html: mso(P('Answers inline in red below.') + P('Regards, Anil') + header('Divya Rao', 'Anil Kumar', 'Budget questions') + P('Anil, three questions:') +
         P('1. Can we move the review to Friday? <span style="color:red">ANIL: Yes, Friday 3pm works.</span>') + P('2. Is the travel budget approved? <span style="color:#C00000">ANIL: Not yet, waiting for finance.</span>') + P('Divya')),
         expect: { inOrder: ['Answers inline', 'Budget questions', 'move the review to Friday', 'Yes, Friday 3pm works', 'travel budget approved', 'waiting for finance'], mode: 'outlook' } },
@@ -94,8 +91,7 @@ export const CASES = [
 
     // ---- Word, Excel, Google Docs ----
     { name: 'Word headings, nested list and table', html: `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta name=ProgId content=Word.Document></head><body><h1 class=MsoHeading1>Quarterly Plan</h1>${P('Intro paragraph about goals.')}<h2 class=MsoHeading2>Risks</h2>${msoLi(1, 1, 'Supply delays')}${msoLi(2, 1, 'Port strike')}${msoLi(1, 2, 'Hiring')}<table class=MsoTableGrid border=1><tr><td>${P('Item')}</td><td>${P('Cost')}</td></tr><tr><td>${P('Laptops')}</td><td>${P('₹4,20,000')}</td></tr></table></body></html>`,
-        expect: { inOrder: ['Quarterly Plan', 'Intro paragraph', 'Risks', 'Supply delays', 'Port strike', 'Hiring', 'Item', 'Cost', 'Laptops', '₹4,20,000'], absent: ['·'], depth: 2, cells: 4, mode: 'word' },
-        todo: 'report #8, #10 and #11: list markers, levels and table' },
+        expect: { inOrder: ['Quarterly Plan', 'Intro paragraph', 'Risks', 'Supply delays', 'Port strike', 'Hiring', 'Item', 'Cost', 'Laptops', '₹4,20,000'], absent: ['·'], depth: 2, cells: 4, mode: 'word' }, },
     { name: 'Excel cell spanning two columns', html: `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>Region</td><td>Q1</td><td>Q2</td></tr><tr><td>South</td><td>1,200</td><td>1,450</td></tr><tr><td colspan=2>Total</td><td>2,650</td></tr></table></body></html>`,
         plain: 'Region\tQ1\tQ2\nSouth\t1,200\t1,450\nTotal\t\t2,650',
         expect: { inOrder: ['Region', 'Q1', 'Q2', 'South', '1,200', '1,450', 'Total', '2,650'], cells: 9, column: ['2,650', 2], mode: 'excel' }, },
