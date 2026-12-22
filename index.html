@@ -1377,15 +1377,17 @@ function formatWhatsApp(md) {
     let text = md;
 
     // Convert headings to *bold* lines
-    text = text.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
+    text = text.replace(/^#{1,6}\s+(.+)$/gm, (_, t) => `\u0001${t.replace(/\*\*|__/g, '')}\u0001`);
 
-    // Convert bold: **text** or __text__ → *text*
-    text = text.replace(/\*\*(.+?)\*\*/g, '*$1*');
-    text = text.replace(/__(.+?)__/g, '*$1*');
+    // Convert bold: **text** or __text__ → *text*. \u0001 stands in for the
+    // asterisk until italics are done, or bold would be read as italic.
+    text = text.replace(/\*\*(.+?)\*\*/g, '\u0001$1\u0001');
+    text = text.replace(/__(.+?)__/g, '\u0001$1\u0001');
 
     // Convert italic: *text* or _text_ → _text_
     // Must run after bold conversion. Match single * not preceded/followed by *
     text = text.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '_$1_');
+    text = text.replace(/\u0001/g, '*');
 
     // Convert strikethrough: ~~text~~ → ~text~
     text = text.replace(/~~(.+?)~~/g, '~$1~');
@@ -1401,9 +1403,9 @@ function formatWhatsApp(md) {
     // Convert images: ![alt](url) → [Image: alt]
     text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
 
-    // Convert blockquotes: > text → (keep as-is, WhatsApp doesn't have quotes)
-    // Just remove the > prefix
-    text = text.replace(/^>\s?/gm, '');
+    // Quotes: WhatsApp supports "> text" but not nesting, so flatten to one level
+    text = text.replace(/^(?:>[ \t]*)+(.*)$/gm, (_, t) => t.trim() ? `> ${t}` : '');
+    text = text.replace(/[ \t]+$/gm, '');
 
     // Convert horizontal rules
     text = text.replace(/^[-*_]{3,}$/gm, '———');

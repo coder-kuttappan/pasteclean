@@ -98,3 +98,11 @@ test('text between two lists stays between them', async () => {
     const r = await paste(wrap(li('A') + li('B') + p('Middle.') + li('C')));
     assert.equal(r.md.replace(/- +/g, '- '), '- A\n- B\n\nMiddle.\n\n- C');
 });
+
+test('WhatsApp keeps quotes, bold and italic', async () => {
+    const r = await paste(wrap(
+        p('My <b>bold</b> and <i>italic</i> reply.') + leftLine(p('One.') + leftLine(p('Two.')))));
+    assert.equal(r.whatsapp, 'My *bold* and _italic_ reply.\n\n> One.\n\n> Two.');
+    const heading = await page.evaluate(() => formatWhatsApp('# My **big** title').text);
+    assert.equal(heading, '*My big title*');
+});
