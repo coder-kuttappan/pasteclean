@@ -80,6 +80,8 @@ export const CASES = [
         expect: { inOrder: ['Hi team,', 'The draft is attached.', 'Arjun Pillai', 'Trivandrum'] } },
     { name: 'Text in angle brackets', html: '<div dir="ltr">Replace &lt;your name&gt; with your name. Use List&lt;String&gt; and send the &lt;draft&gt; by Friday.</div>',
         expect: { inOrder: ['Replace <your name> with your name.', 'List<String>', 'send the <draft> by Friday'] }, },
+    { name: 'Markdown table with <br> line breaks, as AI chat tools write it', plain: '## Plan\n\n**Note:** two steps.\n\n| Step | Notes |\n| --- | --- |\n| 1 | First line<br>Second line |\n| 2 | Third line<br/>Fourth line<br />Fifth line |\n\nUse <b>bold</b> sparingly.',
+        expect: { inOrder: ['Plan', 'First line', 'Second line', 'Third line', 'Fourth line', 'Fifth line', 'Use <b>bold</b> sparingly.'], absent: ['<br'], separateLines: [['First line', 'Second line'], ['Fourth line', 'Fifth line']], cells: 6, skip: ['markdown', 'whatsapp'] } },
     { name: 'Characters Markdown would escape', html: '<div dir="ltr">Price is $5 * 3 = $15 and file_name_v2.txt, 2*3*4 and # not a heading.<div>1990. A great year.</div><div>- not a list, just a dash</div><div>[draft] item #1</div></div>',
         expect: { inOrder: ['$5 * 3 = $15', 'file_name_v2.txt', '2*3*4', '# not a heading', '1990. A great year', '- not a list', '[draft] item #1'], skip: ['markdown'] },
         todo: 'report #4: WhatsApp shows backslashes and turns an asterisk into an underscore' },

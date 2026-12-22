@@ -1793,9 +1793,11 @@ function sanitizeHtml(html) {
 
 // Text like "<your name>" or "List<String>" comes through Markdown unescaped,
 // and marked would pass it on as an HTML tag, so the words vanished. Nothing
-// PasteClean makes is raw HTML, so show any as text.
+// PasteClean makes is raw HTML, so show any as text. The one exception is a
+// bare <br>, which Markdown from AI chat tools uses for line breaks in tables.
 const escapeHtml = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-marked.use({ renderer: { html: ({ text, block }) => block ? `<p>${escapeHtml(text.trim())}</p>\n` : escapeHtml(text) } });
+const keepBreaks = t => escapeHtml(t).replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+marked.use({ renderer: { html: ({ text, block }) => block ? `<p>${keepBreaks(text.trim())}</p>\n` : keepBreaks(text) } });
 
 function formatGmail(md) {
     let html = marked.parse(md, { breaks: false, gfm: true });
