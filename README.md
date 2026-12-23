@@ -10,7 +10,7 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 
 ## How It Works
 
-1. **Paste** your text into the input box
+1. **Paste** your text into the input box, or open a PDF file (or drop it on the box)
 2. **Pick the source** — Paste Clean auto-detects it, or you can choose manually (Outlook, Gmail, WhatsApp, Word, PDF, Excel, Markdown)
 3. **Pick the destination** — Markdown, Outlook, Gmail, Word, or WhatsApp
 4. **Copy** the cleaned output
@@ -33,6 +33,8 @@ Most tools ask you to trust them. This one you can check.
 
 **What the site does collect:** visits, counted with [GoatCounter](https://www.goatcounter.com). It receives basic details such as the page, your screen size and the site you came from. It never receives what you paste.
 
+**PDF files:** a PDF you open is read in your browser too. The code that reads it comes from this site the first time you open one, and the file itself goes nowhere.
+
 **What stays in your browser:** your theme, your last destination, and how many times you've pasted.
 
 **Pictures in emails:** they aren't loaded in the preview, because that would tell the sender's server someone had opened them. They're still included in what you copy, so the app you paste into may load them.
@@ -44,6 +46,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - Outlook/Word formatting garbage (MSO styles, broken lists, `<o:p>` tags)
 - Gmail wrapper cruft, and signatures if you ask
 - PDF line breaks and hyphenation artifacts
+- PDF files you open: columns, headings, lists, simple tables, and repeated headers, footers and page numbers, worked out from where each word sits on the page. Pick pages (such as 2-5) on long files
 - Marketing email layout tables and tracking pixels
 - Mojibake (UTF-8 decoded as Windows-1252)
 - Zero-width characters, non-breaking spaces, extra whitespace
@@ -63,6 +66,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - [marked.js](https://marked.js.org/) — Markdown to HTML (all libraries are kept in `lib/`, unmodified)
 - [Turndown](https://github.com/mixmark-io/turndown) — HTML to Markdown
 - [turndown-plugin-gfm](https://github.com/mixmark-io/turndown/tree/master/packages/turndown-plugin-gfm) — GFM table support
+- [PDF.js](https://github.com/mozilla/pdf.js) — reads PDF files you open, in the browser; only downloaded when someone opens one
 
 ## License
 

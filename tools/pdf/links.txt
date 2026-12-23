@@ -1,0 +1,78 @@
+# PDFs used to test the dropped-PDF route. None are committed: download.sh fetches them.
+#
+# OmniDocBench v1.0, original single-page PDFs plus the human-checked answers
+# (opendatalab/OmniDocBench on Hugging Face, branch v1_0). Licence: non-commercial research use only.
+# Never commit or share these files. download.sh fetches the page list from Hugging Face.
+omnidocbench v1_0 OmniDocBench.json
+omnidocbench v1_0 ori_pdfs/
+#
+# PDF.js test files (mozilla/pdf.js, test/pdfs, Apache-2.0), at this commit
+pdfjs fee7cd0a70f98f3b3daed070ea6a3e16596b842d
+#
+# Everyday documents straight from their publishers: US government forms and guides (public domain),
+# research papers (arXiv; each keeps its own licence) and Indian budget papers in English and Hindi
+everyday https://www.irs.gov/pub/irs-pdf/fw9.pdf
+everyday https://www.irs.gov/pub/irs-pdf/fw4.pdf
+everyday https://www.irs.gov/pub/irs-pdf/f1040.pdf
+everyday https://www.irs.gov/pub/irs-pdf/f1040s1.pdf
+everyday https://www.irs.gov/pub/irs-pdf/f8949.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p15.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p17.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p501.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p505.pdf
+everyday https://www.irs.gov/pub/irs-pdf/i1040gi.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p1.pdf
+everyday https://www.irs.gov/pub/irs-pdf/p970.pdf
+everyday https://arxiv.org/pdf/1706.03762
+everyday https://arxiv.org/pdf/1810.04805
+everyday https://arxiv.org/pdf/1512.03385
+everyday https://arxiv.org/pdf/1409.0473
+everyday https://arxiv.org/pdf/1312.6114
+everyday https://arxiv.org/pdf/1406.2661
+everyday https://arxiv.org/pdf/2106.09685
+everyday https://arxiv.org/pdf/1207.7214
+everyday https://arxiv.org/pdf/astro-ph/9805201
+everyday https://arxiv.org/pdf/math/0211159
+everyday https://arxiv.org/pdf/2001.08361
+everyday https://arxiv.org/pdf/1505.04597
+everyday https://arxiv.org/pdf/1602.04938
+everyday https://arxiv.org/pdf/1412.6980
+everyday https://arxiv.org/pdf/1301.3781
+everyday https://www.indiabudget.gov.in/doc/AFS/afs1.pdf
+everyday https://www.indiabudget.gov.in/doc/AFS/afs2.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_Speech.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag1.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag2.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag3.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag4.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag5.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag6.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/bag7.pdf
+everyday https://www.indiabudget.gov.in/doc/Budget_at_Glance/budget_at_a_glance.pdf
+everyday https://www.indiabudget.gov.in/doc/OutcomeBudgetE2026_2027.pdf
+everyday https://www.indiabudget.gov.in/doc/OutcomeBudgetH2026_2027.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/Explanatorymemorandum.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cex0126.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cex0226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cex0326.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0126.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0326.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0426.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0526.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus0726nt.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus1226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus1326.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus1426.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/cus1526.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/dojstru1.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcex0126.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcex0226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0126.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0326.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0426.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0526.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus0726nt.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus1226.pdf
+everyday https://www.indiabudget.gov.in/doc/cen/hcus1326.pdf
