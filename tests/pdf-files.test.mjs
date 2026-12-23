@@ -669,3 +669,36 @@ test('Clear closes an expanded view, and there is no Expand on an empty screen',
     await page.evaluate(() => clearAll());
     assert.equal(await page.locator('#expand-bar').isVisible(), false);
 });
+
+test('closing an expanded view stays on the same page', async () => {
+    await drop(makePdf(Array.from({ length: 8 }, (_, i) => ({ texts: column(72, 300, [`Sheet ${'abcdefgh'[i]} words.`]) }))));
+    await drawn();
+    const onScreen = () => page.evaluate(() => {
+        const v = document.getElementById('pdf-view');
+        const top = v.getBoundingClientRect().top + 30;
+        return [...v.children].find(e => e.getBoundingClientRect().bottom > top).ariaLabel;
+    });
+    const goTo = n => page.evaluate(n => { const v = document.getElementById('pdf-view'); v.scrollTop = v.children[n].offsetTop - v.offsetTop; }, n);
+    await page.locator('#expand-from').click();
+    await goTo(4);
+    assert.equal(await onScreen(), 'Page 5');
+    await page.keyboard.press('Escape');
+    assert.equal(await onScreen(), 'Page 5');
+});
+
+test('a box holding only a sideways watermark is not kept', async () => {
+    await drop(makePdf([{ texts: [...column(72, 100, ['Real words.']), { x: 500, y: 600, text: 'DRAFT', angle: Math.PI / 2 }] }]));
+    await select();
+    await drag([470, 530], [540, 620]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.equal(await page.evaluate(() => viewer.areas.length), 0);
+    assert.equal((await state()).input, 'Real words.');
+});
+
+test('the page picker is away while selecting areas', async () => {
+    await drop(boxed());
+    await select();
+    assert.equal(await page.locator('#pdf-pages').isVisible(), false);
+    await page.getByRole('button', { name: 'Whole document' }).click();
+    assert.equal(await page.locator('#pdf-pages').isVisible(), true);
+});
