@@ -2938,13 +2938,13 @@ async function openPdf(file) {
     if (!result.plain.trim()) {
         droppedPdf = null;
         show(scanned.length === result.pages
-            ? `This PDF is a scan: its ${result.pages === 1 ? 'page is a picture' : 'pages are pictures'} of text, with no text inside, so there's nothing for me to clean. Your PDF app may be able to turn it into text (look for "OCR" or "Recognize text").`
+            ? `There's no text I can read in this PDF. It's most likely a scan, with ${result.pages === 1 ? 'its page a picture' : 'its pages pictures'} of text, so there's nothing for me to clean. Your PDF app may be able to turn it into text (look for "OCR" or "Recognize text").`
             : 'This PDF has no text I can read.');
         return;
     }
     const list = pages => pages.length === 1 ? `Page ${pages[0]} is` : `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]} are`;
     const note = scanned.length
-        ? `Read ${file.name}. ${list(scanned)} scanned, with no text inside, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`
+        ? `Read ${file.name}. ${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`
         : `Read ${file.name}.`;
     droppedPdf = { name: file.name, plain: result.plain, markdown: result.markdown };
     document.getElementById('input').value = result.plain;

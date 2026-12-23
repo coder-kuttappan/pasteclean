@@ -67,7 +67,7 @@ const column = (x, y, lines, size = 11) => lines.map((text, i) => ({ x, y: y + i
 
 const drop = async (pdf, name = 'report.pdf') => {
     await page.setInputFiles('#pdf-file', { name, mimeType: 'application/pdf', buffer: pdf });
-    await page.waitForFunction(() => /^(Read |This PDF|I couldn|That isn)/.test(document.getElementById('pdf-status').textContent));
+    await page.waitForFunction(() => /^(Read |This PDF|There's no text|I couldn|That isn)/.test(document.getElementById('pdf-status').textContent));
     return page.evaluate(() => ({
         input: document.getElementById('input').value,
         markdown: intermediateMarkdown,
@@ -211,14 +211,14 @@ test('text in an older Chinese font is skipped quietly, and nothing is fetched f
 test('a scan says so plainly and leaves the box empty', async () => {
     const r = await drop(makePdf([{ drawing: true }, { drawing: true }]), 'scan.pdf');
     assert.equal(r.input, '');
-    assert.match(r.status, /^This PDF is a scan: its pages are pictures of text, with no text inside/);
+    assert.match(r.status, /^There's no text I can read in this PDF\. It's most likely a scan/);
     assert.ok(await page.locator('#pdf-status').isVisible());
 });
 
 test('scanned pages inside a PDF with text are named', async () => {
     const r = await drop(makePdf([{ texts: column(72, 100, ['Typed first page.']) }, { drawing: true }]), 'mixed.pdf');
     assert.equal(r.input, 'Typed first page.');
-    assert.equal(r.status, 'Read mixed.pdf. Page 2 is scanned, with no text inside, so it\'s missing here.');
+    assert.equal(r.status, 'Read mixed.pdf. Page 2 is probably scanned, with no text I can read, so it\'s missing here.');
 });
 
 test('a file that is not a PDF is turned away kindly', async () => {
