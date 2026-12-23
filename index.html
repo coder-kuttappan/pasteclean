@@ -89,7 +89,9 @@
         .text-btn { background: none; border: 0; padding: 4px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
         .text-btn:hover { text-decoration-thickness: 3px; }
         #change-source { display: none; }
-        #pdf-status { flex-basis: 100%; font-weight: 600; }
+        #pdf-line { flex-basis: 100%; font-weight: 600; }
+        #pdf-cancel { margin-left: 12px; }
+        .under #pdf-pages { width: 7em; height: 32px; padding: 0 6px; font-weight: 400; background: var(--panel); border: 2px solid var(--line); border-radius: 0; }
         .from.dropping .field { outline: 4px dashed var(--line); outline-offset: -10px; background: var(--hover); }
 
         .field { border-top: 2px solid var(--line); height: clamp(260px, calc(100vh - 420px), 620px); display: flex; }
@@ -237,9 +239,10 @@
                     <button class="text-btn" onclick="acceptSuggestion()" id="suggestion-accept">Switch</button>
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
-                <span id="pdf-drop" class="hidden">Have the PDF file? Drop it on the box, or <button class="text-btn" onclick="document.getElementById('pdf-file').click()">choose it</button>.</span>
+                <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
-                <span id="pdf-status" role="status" hidden></span>
+                <label id="pdf-pages-wrap" class="hidden">Pages <input id="pdf-pages" type="text" inputmode="numeric" placeholder="all" autocomplete="off" spellcheck="false"> <span id="pdf-pages-count"></span></label>
+                <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button></span>
             </div>
             <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
             <div class="foot">
@@ -508,14 +511,14 @@ function updateBench() {
     show('opt-signature', currentInputMode === 'gmail');
     show('opt-names', currentInputMode === 'whatsapp');
     show('opt-times', currentInputMode === 'whatsapp');
-    show('pdf-drop', currentInputMode === 'pdf' && !filled);
-    const status = document.getElementById('pdf-status');
     if (droppedPdf && document.getElementById('input').value !== droppedPdf.plain) droppedPdf = null;
-    if (!droppedPdf && filled) pdfNote = '';
-    status.textContent = pdfNote;
-    status.hidden = !pdfNote;
+    if (!droppedPdf && !pdfReading && filled) pdfNote = '';
+    setPdfNote(pdfNote);
+    // Open a PDF: on the start screen, in PDF mode, and after pasting text copied from a PDF
+    show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || (sourceIsAutomatic && !filled)));
+    show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1);
     document.getElementById('input').placeholder = currentInputMode === 'pdf'
-        ? 'Paste text from a PDF here, or drop the PDF file...' : 'Paste your text here...';
+        ? 'Paste text from a PDF here, or open the PDF file...' : 'Paste your text here...';
 
     const line = document.getElementById('source-line');
     const label = document.createElement('b');
@@ -688,6 +691,12 @@ const REMARKS = {
         "PDFs were made for printing, not for joy. Give it a quick read.",
         "I put the paragraphs back together. Count the pieces.",
     ],
+    // Text pasted from a PDF: the file itself would do better
+    pdfPasted: [
+        "Copied from a PDF? Open the PDF file here instead and I'll keep the columns and tables.",
+        "I joined the lines I could. Open the PDF file itself and I'll do better, tables included.",
+        "Copying out of a PDF loses the layout. Open the PDF file and I'll rebuild it.",
+    ],
     excel: [
         "It came in as a table. It leaves as a table.",
         "Still a table. I know my limits.",
@@ -736,6 +745,8 @@ function remarkOnPaste() {
     } else if (currentInputMode === 'whatsapp') {
         const hasTimes = WHATSAPP_PREFIX.test(cleanWhatsAppChars(document.getElementById('input').value).trimStart());
         if (hasTimes) lines = document.getElementById('keep-times').checked ? REMARKS.whatsappTimes : REMARKS.whatsappNoTimes;
+    } else if (currentInputMode === 'pdf' && !droppedPdf) {
+        lines = REMARKS.pdfPasted;
     } else if (currentInputMode === 'outlook' && level === 'some' && /^>/m.test(intermediateMarkdown)) {
         lines = REMARKS.outlookQuotes;
     } else if (!Array.isArray(lines)) {
@@ -2337,6 +2348,7 @@ function copyLabel() {
 }
 
 function clearAll() {
+    cancelPdf(true);
     document.getElementById('input').value = '';
     droppedPdf = null;
     pdfNote = '';
@@ -2362,7 +2374,8 @@ function clearAll() {
 
 const PDFJS_DIR = 'lib/pdfjs-6.5.438/';
 let pdfjsReady = null;
-let droppedPdf = null; // { name, plain, markdown, note } while its text is in the box
+let droppedPdf = null; // { name, pages, missingCmap, plain, markdown } while its text is in the box
+let pdfReading = null; // { name, stop } while a file is being read
 let pdfNote = '';      // what the app says about the last PDF, shown under the box
 let pdfTimeLimit = 90000; // ms before giving up on a file
 
@@ -2380,27 +2393,41 @@ function loadPdfjs() {
 
 // Every piece of text on every page, with its place on the page (top-left
 // origin, in points) and its size. Nothing else in the file is used.
-async function readPdfPages(data, onPage, limitMs = pdfTimeLimit) {
-    const lib = await loadPdfjs();
+async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
+    let lib;
+    try { lib = await loadPdfjs(); }
+    catch { throw Object.assign(new Error('PDF.js did not load'), { name: 'ReaderNotLoaded' }); }
     // No character maps: fetching them is blocked by the security policy, so
-    // text in older Chinese, Japanese and Korean fonts that need one is skipped
-    const task = lib.getDocument({ data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false });
+    // text in older Chinese, Japanese and Korean fonts that need one is
+    // skipped. PDF.js asks this for them, which is how we know to say so
+    let missingCmap = false;
+    class NoDownloads {
+        async fetch({ kind }) {
+            if (kind === 'cMapUrl') missingCmap = true;
+            throw new Error('Nothing is downloaded for a PDF');
+        }
+    }
+    const task = lib.getDocument({ data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false,
+        useWorkerFetch: false, BinaryDataFactory: NoDownloads });
     const read = async () => {
         const doc = await task.promise;
         const pages = [];
         for (let n = 1; n <= doc.numPages; n++) {
             onPage?.(n, doc.numPages);
-            // Let the page show progress (and the time limit run) between pages
+            // Let the page show progress (and the time limit and Cancel run) between pages
             await new Promise(r => setTimeout(r));
+            if (stop.cancelled) throw Object.assign(new Error('cancelled'), { name: 'Cancelled' });
             const page = await doc.getPage(n);
             const view = page.getViewport({ scale: 1 });
             const content = await page.getTextContent();
             const items = [];
             for (const it of content.items) {
                 if (!it.str || !it.str.trim()) continue;
-                // Some PDFs fake bold by drawing every letter twice: "HHeeaatt"
+                // Some PDFs fake bold by drawing every letter twice: "HHeeaatt".
+                // Only for words: a number like 110000 is made of pairs too
                 const solid = it.str.replace(/\s+/g, '');
-                if (solid.length >= 6 && solid.length % 2 === 0 && [...solid].every((ch, i) => i % 2 || ch === solid[i + 1])) {
+                if (solid.length >= 6 && solid.length % 2 === 0 && (solid.match(/\p{L}/gu) || []).length >= 6
+                    && [...solid].every((ch, i) => i % 2 || ch === solid[i + 1])) {
                     it.str = it.str.split(/(\s+)/).map(w => /\s/.test(w) ? w : w.replace(/(.)\1/gu, '$1')).join('');
                 }
                 const [a, b, c, d, x, y] = lib.Util.transform(view.transform, it.transform);
@@ -2409,6 +2436,7 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit) {
             pages.push({ width: view.width, height: view.height, items });
             page.cleanup();
         }
+        pages.missingCmap = missingCmap;
         return pages;
     };
     // A broken file can keep PDF.js busy for a long time: give up after a while.
@@ -2571,7 +2599,14 @@ function pdfPageLines(page) {
 function pdfDropRepeats(pages) {
     const key = l => l.text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ');
     const inEdge = (l, p) => l.top < p.height * 0.12 || l.bottom > p.height * 0.88;
-    const isPageNumber = t => /^(?:page\s*)?(?:#|[ivxlc]{1,6})(?:\s*(?:of|\/)\s*#)?$/i.test(t) || /^[-–—]\s*#\s*[-–—]$/.test(t);
+    // "Page 3", "3 of 10", "- 3 -" always count. A bare number or roman
+    // numeral counts only when it's alone on its line and could be a page
+    // (not a year or an amount), so table cells and words like "Civil" stay
+    const roman = '(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})';
+    const isPageNumber = t => new RegExp(`^page\\s*(?:#|${roman})(?:\\s*(?:of|\\/)\\s*#)?$|^(?:#|${roman})\\s*(?:of|\\/)\\s*#$`, 'i').test(t)
+        || /^[-–—]\s*#\s*[-–—]$/.test(t);
+    const isBareNumber = (l, p) => new RegExp(`^(?:\\d{1,3}|${roman})$`, 'i').test(l.text.trim())
+        && !p.lines.some(o => o !== l && Math.abs(o.y - l.y) < 0.6 * Math.max(o.size, l.size));
     const seen = new Map();
     pages.forEach((p, i) => p.lines.forEach(l => {
         if (!inEdge(l, p)) return;
@@ -2585,7 +2620,7 @@ function pdfDropRepeats(pages) {
         p.lines = p.lines.filter(l => {
             if (!inEdge(l, p)) return true;
             const k = key(l);
-            const drop = isPageNumber(k) || (pages.length >= 2 && seen.get(k).size >= need && k.length < 120);
+            const drop = isPageNumber(k) || isBareNumber(l, p) || (pages.length >= 2 && seen.get(k).size >= need && k.length < 120 && k !== '#');
             if (drop) dropped++;
             return !drop;
         });
@@ -2870,14 +2905,15 @@ function pdfToText(pages) {
         }
         if (b.type === 'list') {
             const rest = text.replace(PDF_MARKER, '');
-            const numbered = /^\(?\d{1,3}[.)]$/.test(b.marker);
+            // "1." and "1)" are Markdown lists; "(1)" has none, so it stays as written
+            const numbered = /^\d{1,3}[.)]$/.test(b.marker);
             const plainMarker = PDF_BULLET.test(b.marker) || /^[-–—]$/.test(b.marker) ? '•' : b.marker;
             // Nesting from how far in the marker sits
             while (listLevels.length && listLevels[listLevels.length - 1] > b.x0 + 0.5 * b.size) listLevels.pop();
             if (!listLevels.length || listLevels[listLevels.length - 1] < b.x0 - 0.5 * b.size) listLevels.push(b.x0);
             const depth = listLevels.length - 1;
             if (numbered || PDF_BULLET.test(b.marker) || /^[-–—]$/.test(b.marker)) {
-                const mark = numbered ? b.marker.replace(/[()]/g, '').replace(/\)$/, '.') : '-';
+                const mark = numbered ? b.marker : '-';
                 md.push('    '.repeat(depth) + mark + ' ' + pdfEscape(rest));
             if (!depth) topKind = numbered ? 'ol' : 'ul';
             kindOf[md.length - 1] = topKind;
@@ -2902,6 +2938,7 @@ function pdfToText(pages) {
         plain: join(plain, k => blocks[k].type === 'list' && blocks[k - 1].type === 'list'),
         pages: pages.length,
         emptyPages: empty,
+        tables: blocks.filter(b => b.type === 'table').length,
         repeated,
     };
 }
@@ -2910,50 +2947,123 @@ function isPdfFile(file) {
     return file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
 }
 
+function setPdfNote(text) {
+    pdfNote = text;
+    document.getElementById('pdf-status').textContent = text;
+    document.getElementById('pdf-line').hidden = !text;
+    document.getElementById('pdf-cancel').hidden = !pdfReading;
+}
+
+// Stop reading a file. Quietly when the person has moved on (typed, pasted,
+// cleared or opened another file), so the old file never replaces their text
+function cancelPdf(quietly = false) {
+    if (!pdfReading) return;
+    const { name, stop } = pdfReading;
+    stop.cancelled = true;
+    pdfReading = null;
+    setPdfNote(quietly ? '' : `Stopped reading ${name}.`);
+    updateBench();
+}
+
 async function openPdf(file) {
-    const status = document.getElementById('pdf-status');
-    const show = text => { pdfNote = text; status.textContent = text; status.hidden = !text; };
+    cancelPdf(true);
     if (!isPdfFile(file)) {
-        show("That isn't a PDF. For anything else, copy the text and paste it in.");
+        setPdfNote("That isn't a PDF. For anything else, copy the text and paste it in.");
         return;
     }
-    show('Reading the PDF…');
+    const reading = pdfReading = { name: file.name, stop: {} };
+    const current = () => pdfReading === reading;
+    setPdfNote('Reading the PDF…');
+    updateBench();
     await new Promise(r => setTimeout(r, 30)); // let that message show before the work starts
-    let result;
+    let pages;
     try {
-        const pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()), (n, total) => {
-            if (total > 3) show(`Reading page ${n} of ${total}…`);
-        });
-        result = pdfToText(pages);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!current()) return;
+        pages = await readPdfPages(bytes, (n, total) => {
+            if (total > 3 && current()) setPdfNote(`Reading page ${n} of ${total}…`);
+        }, pdfTimeLimit, reading.stop);
     } catch (e) {
+        if (!current()) return;
+        pdfReading = null;
         droppedPdf = null;
-        show(e?.name === 'PasswordException'
+        setPdfNote(e?.name === 'PasswordException'
             ? "This PDF is locked with a password, so I can't open it here. Open it in your PDF app and copy the text instead."
-            : e?.name === 'TooSlow'
-                ? "This PDF was taking too long to read, so I stopped. Open it in your PDF app and copy the text instead."
-                : "I couldn't read this PDF. Open it in your PDF app and copy the text instead.");
+            : e?.name === 'ReaderNotLoaded'
+                ? "The PDF reader hasn't loaded yet. It comes from this site the first time you open a PDF, so check your internet connection and try again."
+                : e?.name === 'TooSlow'
+                    ? "This PDF was taking too long to read, so I stopped. Open it in your PDF app and copy the text instead."
+                    : "I couldn't read this PDF. Open it in your PDF app and copy the text instead.");
+        updateBench();
         return;
     }
-    const scanned = result.emptyPages;
+    if (!current()) return; // they typed, pasted, cleared or cancelled meanwhile
+    pdfReading = null;
+    document.getElementById('pdf-pages').value = '';
+    document.getElementById('pdf-pages-count').textContent = `of ${pages.length}`;
+    if (!pdfFill({ name: file.name, pages, missingCmap: pages.missingCmap }, null)) updateBench();
+}
+
+// Put the chosen pages (all when `numbers` is null) in the box. Returns false
+// when they have no text, leaving the box as it was
+function pdfFill(file, numbers) {
+    const chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
+    const result = pdfToText(chosen);
+    const scanned = result.emptyPages.map(i => numbers ? numbers[i - 1] : i);
+    const cjk = "Some text is in an older Chinese, Japanese or Korean font that I can't read here, so it's missing.";
     if (!result.plain.trim()) {
+        if (numbers) {
+            setPdfNote(`There's no text I can read on ${numbers.length === 1 ? 'that page' : 'those pages'}, so I left the box as it was.`);
+            return false;
+        }
         droppedPdf = null;
-        show(scanned.length === result.pages
-            ? `There's no text I can read in this PDF. It's most likely a scan, with ${result.pages === 1 ? 'its page a picture' : 'its pages pictures'} of text, so there's nothing for me to clean. Your PDF app may be able to turn it into text (look for "OCR" or "Recognize text").`
-            : 'This PDF has no text I can read.');
-        return;
+        setPdfNote(file.missingCmap
+            ? "This PDF's text is in an older Chinese, Japanese or Korean font that I can't read here. Open it in your PDF app and copy the text instead."
+            : scanned.length === result.pages
+                ? `There's no text I can read in this PDF. It's most likely a scan, with ${result.pages === 1 ? 'its page a picture' : 'its pages pictures'} of text, so there's nothing for me to clean. Your PDF app may be able to turn it into text (look for "OCR" or "Recognize text").`
+                : 'This PDF has no text I can read.');
+        return false;
     }
-    const list = pages => pages.length === 1 ? `Page ${pages[0]} is` : `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]} are`;
-    const note = scanned.length
-        ? `Read ${file.name}. ${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`
-        : `Read ${file.name}.`;
-    droppedPdf = { name: file.name, plain: result.plain, markdown: result.markdown };
+    const list = ns => ns.length === 1 ? `Page ${ns[0]} is` : `Pages ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]} are`;
+    const note = [`Read ${file.name}.`];
+    if (scanned.length) note.push(`${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`);
+    if (file.missingCmap) note.push(cjk);
+    if (result.tables) note.push('Check tables against the PDF.');
+    const first = !droppedPdf || droppedPdf.pages !== file.pages;
+    droppedPdf = { ...file, plain: result.plain, markdown: result.markdown };
     document.getElementById('input').value = result.plain;
     pastedHTML = '';
     pastedPlain = result.plain;
-    incrementPasteCounter();
-    show(note);
-    setInputMode('pdf', { automatic: true });
+    setPdfNote(note.join(' '));
+    if (first) {
+        incrementPasteCounter();
+        setInputMode('pdf', { automatic: true });
+    } else runPipeline();
+    return true;
 }
+
+// "2-5", "1, 3" or "4": page numbers in order, or null if any part is not a page
+function pdfParsePages(text, total) {
+    const out = new Set();
+    for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+        const m = part.match(/^(\d+)(?:[-–](\d+))?$/);
+        if (!m) return null;
+        const a = +m[1], b = m[2] ? +m[2] : a;
+        if (a < 1 || b > total || a > b) return null;
+        for (let n = a; n <= b; n++) out.add(n);
+    }
+    return out.size ? [...out].sort((p, q) => p - q) : null;
+}
+
+document.getElementById('pdf-pages').addEventListener('input', e => {
+    if (!droppedPdf) return;
+    const total = droppedPdf.pages.length;
+    const text = e.target.value.trim();
+    if (!text) { pdfFill(droppedPdf, null); return; }
+    const numbers = pdfParsePages(text, total);
+    if (numbers) pdfFill(droppedPdf, numbers);
+    else setPdfNote(`Pick pages between 1 and ${total}, like 2-5 or 1, 3.`);
+});
 
 // Drop a PDF anywhere on the page, or choose one
 window.addEventListener('dragover', e => {
@@ -3012,6 +3122,7 @@ function renderPasteCounter() {
 const inputEl = document.getElementById('input');
 
 inputEl.addEventListener('paste', (e) => {
+    cancelPdf(true); // a file still being read must not replace this paste
     const clipboardData = e.clipboardData || window.clipboardData;
     if (clipboardData) {
         pastedHTML = clipboardData.getData('text/html') || '';
@@ -3029,6 +3140,7 @@ inputEl.addEventListener('paste', (e) => {
 
 inputEl.addEventListener('input', (e) => {
     if (e.inputType === 'insertFromPaste') return; // the paste handler runs next
+    cancelPdf(true);
     // If input was cleared, reset HTML state so stale data doesn't linger
     if (!inputEl.value.trim()) {
         pastedHTML = '';

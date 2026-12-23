@@ -67,7 +67,7 @@ const column = (x, y, lines, size = 11) => lines.map((text, i) => ({ x, y: y + i
 
 const drop = async (pdf, name = 'report.pdf') => {
     await page.setInputFiles('#pdf-file', { name, mimeType: 'application/pdf', buffer: pdf });
-    await page.waitForFunction(() => /^(Read |This PDF|There's no text|I couldn|That isn)/.test(document.getElementById('pdf-status').textContent));
+    await page.waitForFunction(() => /^(Read |This PDF|There's no text|I couldn|That isn|The PDF reader)/.test(document.getElementById('pdf-status').textContent));
     return page.evaluate(() => ({
         input: document.getElementById('input').value,
         markdown: intermediateMarkdown,
@@ -79,10 +79,40 @@ const drop = async (pdf, name = 'report.pdf') => {
 test('PDF mode offers to take the file, without the word upload', async () => {
     await page.evaluate(() => setInputMode('pdf'));
     const hint = await page.locator('#pdf-drop').innerText();
-    assert.match(hint, /Drop it on the box/);
-    assert.match(await page.locator('#input').getAttribute('placeholder'), /drop the PDF file/);
+    assert.match(hint, /^Open a PDF\s+It stays on your computer\.$/);
+    assert.match(await page.locator('#input').getAttribute('placeholder'), /open the PDF file/);
     const words = await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('[placeholder]')].map(e => e.placeholder).join(' '));
     assert.doesNotMatch(words, /upload/i);
+});
+
+test('the start screen offers Open a PDF before any source is picked, on phones too', async () => {
+    for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(size);
+        await page.reload();
+        const open = page.getByRole('button', { name: 'Open a PDF' });
+        assert.ok(await open.isVisible(), `visible at ${size.width}px`);
+        const chooser = page.waitForEvent('filechooser');
+        await open.click();
+        assert.equal((await chooser).isMultiple(), false);
+    }
+    // Picking another source puts it away
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.evaluate(() => setInputMode('outlook'));
+    assert.equal(await page.locator('#pdf-drop').isVisible(), false);
+});
+
+test('text pasted from a PDF gets a suggestion to open the file itself', async () => {
+    await page.evaluate(() => setInputMode('pdf'));
+    await page.evaluate(async () => {
+        const input = document.getElementById('input');
+        input.value = 'Some words copied out of a PDF viewer\nwith the lines broken where the page ended.';
+        const data = new DataTransfer();
+        data.setData('text/plain', input.value);
+        input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data }));
+        await new Promise(r => setTimeout(r, 50));
+    });
+    assert.match(await page.locator('#remark').innerText(), /open the PDF file/i);
+    assert.ok(await page.getByRole('button', { name: 'Open a PDF' }).isVisible());
 });
 
 test('PDF.js is only fetched once someone drops a PDF', async () => {
@@ -159,6 +189,18 @@ test('bullets and numbers become lists, nested by how far in they sit', async ()
     assert.equal(r.markdown, 'Things to bring:\n\n- Water bottle\n- Snacks\n    - Bananas\n\n1. Arrive early\n2. Sign in');
 });
 
+test('numbers written as 1) and (1) keep their brackets', async () => {
+    const r = await drop(makePdf([{ texts: [
+        ...column(72, 100, ['Steps:']),
+        { x: 72, y: 114, text: '1)' }, { x: 86, y: 114, text: 'First item' },
+        { x: 72, y: 128, text: '2)' }, { x: 86, y: 128, text: 'Second item' },
+        { x: 72, y: 156, text: '(1)' }, { x: 90, y: 156, text: 'Point one' },
+        { x: 72, y: 170, text: '(2)' }, { x: 90, y: 170, text: 'Point two' },
+    ] }]));
+    assert.equal(r.markdown, 'Steps:\n\n1) First item\n2) Second item\n\n(1) Point one\n\n(2) Point two');
+    assert.equal(r.input, 'Steps:\n\n1) First item\n2) Second item\n(1) Point one\n(2) Point two');
+});
+
 test('a simple table keeps its rows and columns', async () => {
     const rows = [['Item', 'Qty', 'Price'], ['Pens', '12', '60'], ['Paper', '5', '250'], ['Ink', '2', '900']];
     const r = await drop(makePdf([{ texts: [
@@ -166,6 +208,23 @@ test('a simple table keeps its rows and columns', async () => {
         ...rows.flatMap((cells, i) => cells.map((text, c) => ({ x: 72 + c * 120, y: 120 + i * 16, text }))),
     ] }]));
     assert.equal(r.markdown, 'Order summary for this month.\n\n| Item | Qty | Price |\n| --- | --- | --- |\n| Pens | 12 | 60 |\n| Paper | 5 | 250 |\n| Ink | 2 | 900 |');
+    assert.equal(r.status, 'Read report.pdf. Check tables against the PDF.');
+});
+
+test('numbers and words near the edge of a one-page file are kept', async () => {
+    const r = await drop(makePdf([{ texts: [
+        { x: 72, y: 50, text: 'Civil' },
+        ...column(72, 120, ['The order below was placed this week.']),
+        ...[['Apples', '12'], ['Pears', '40'], ['Total', '52']].flatMap(([a, b], i) => [{ x: 72, y: 720 + i * 14, text: a }, { x: 300, y: 720 + i * 14, text: b }]),
+        { x: 72, y: 775, text: '2024' },
+    ] }]));
+    for (const word of ['Civil', 'Apples', '12', '40', '52', '2024']) assert.match(r.input, new RegExp(`\\b${word}\\b`), word);
+});
+
+test('a lone page number at the foot of each page is still removed', async () => {
+    const pages = [1, 2, 3].map(n => ({ texts: [...column(72, 120, [`Body text on page ${n}.`]), { x: 300, y: 760, size: 9, text: String(n + 6) }] }));
+    const r = await drop(makePdf(pages));
+    assert.doesNotMatch(r.input, /^\s*[789]\s*$/m);
 });
 
 test('a word broken at the end of a line joins up, a real hyphen stays', async () => {
@@ -176,6 +235,16 @@ test('a word broken at the end of a line joins up, a real hyphen stays', async (
 test('a sideways watermark is left out', async () => {
     const r = await drop(makePdf([{ texts: [...column(72, 100, ['The real text of the page.']), { x: 200, y: 600, size: 60, text: 'DRAFT', angle: Math.PI / 4 }] }]));
     assert.equal(r.markdown, 'The real text of the page.');
+});
+
+test('numbers made of pairs of digits are left alone, letters doubled for bold are fixed', async () => {
+    const r = await drop(makePdf([{ texts: [
+        { x: 72, y: 100, size: 14, text: 'BBoolldd  hheeaaddiinngg' },
+        ...column(72, 140, ['Amounts paid this year:']),
+        ...['110000', '220000', '112233'].map((text, i) => ({ x: 72 + i * 120, y: 160, text })),
+    ] }]));
+    assert.match(r.input, /^Bold heading/);
+    for (const n of ['110000', '220000', '112233']) assert.match(r.input, new RegExp(n));
 });
 
 test('text a PDF draws twice to look bold comes out once', async () => {
@@ -201,11 +270,80 @@ test('PDF.js runs on the page, under its security policy, not in a worker', asyn
     assert.equal(await page.evaluate(() => window.workersStarted), 0);
 });
 
-test('text in an older Chinese font is skipped quietly, and nothing is fetched for it', async () => {
+test('text in an older Chinese font is skipped with a warning, and nothing is fetched for it', async () => {
     const r = await drop(makePdf([{ texts: [...column(72, 80, ['English text on the same page.']), { x: 72, y: 120, size: 12, text: '中文报告', chinese: true }] }]));
     assert.equal(r.input, 'English text on the same page.');
-    assert.equal(requests.filter(u => u.includes('cmaps')).length, 0);
+    assert.equal(r.status, "Read report.pdf. Some text is in an older Chinese, Japanese or Korean font that I can't read here, so it's missing.");
+    assert.equal(requests.filter(u => u.includes('cmaps') || u.endsWith('.bcmap')).length, 0);
     assert.deepEqual(requests.filter(u => !u.startsWith(base)), []);
+});
+
+test('a PDF with only older-font Chinese text is not called a scan', async () => {
+    const r = await drop(makePdf([{ texts: [{ x: 72, y: 120, size: 12, text: '中文报告', chinese: true }] }]));
+    assert.equal(r.input, '');
+    assert.match(r.status, /^This PDF's text is in an older Chinese, Japanese or Korean font that I can't read here\./);
+});
+
+test('offline before the first PDF, it says the PDF reader has not loaded', async () => {
+    await context.route(u => u.href.includes('pdfjs'), r => r.abort());
+    const r = await drop(makePdf([{ texts: column(72, 100, ['Never read.']) }]));
+    assert.match(r.status, /^The PDF reader hasn't loaded yet/);
+    assert.equal(r.input, '');
+});
+
+// Holds a read open until the test lets it finish
+const holdRead = () => page.evaluate(() => {
+    const real = readPdfPages;
+    window.releaseRead = null;
+    const gate = new Promise(r => { window.releaseRead = r; });
+    window.readPdfPages = async (...a) => { const pages = await real(...a); await gate; return pages; };
+});
+
+test('text typed or pasted while a PDF is read is not overwritten', async () => {
+    await holdRead();
+    await page.setInputFiles('#pdf-file', { name: 'slow.pdf', mimeType: 'application/pdf', buffer: makePdf([{ texts: column(72, 100, ['Text from the slow file.']) }]) });
+    await page.waitForFunction(() => /Reading/.test(document.getElementById('pdf-status').textContent));
+    await page.locator('#input').fill('Something I typed meanwhile.');
+    await page.evaluate(() => window.releaseRead());
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('#input').inputValue(), 'Something I typed meanwhile.');
+    assert.equal(await page.evaluate(() => droppedPdf), null);
+    assert.doesNotMatch(await page.locator('#pdf-status').innerText().catch(() => ''), /Read slow\.pdf/);
+});
+
+test('a PDF being read can be cancelled', async () => {
+    await holdRead();
+    await page.setInputFiles('#pdf-file', { name: 'slow.pdf', mimeType: 'application/pdf', buffer: makePdf([{ texts: column(72, 100, ['Text from the slow file.']) }]) });
+    const cancel = page.getByRole('button', { name: 'Cancel' });
+    await cancel.waitFor();
+    await cancel.click();
+    await page.evaluate(() => window.releaseRead());
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('#input').inputValue(), '');
+    assert.equal(await page.locator('#pdf-status').innerText(), 'Stopped reading slow.pdf.');
+    assert.equal(await cancel.isVisible(), false);
+});
+
+test('a long PDF shows its page count and lets you pick pages', async () => {
+    const pages = [1, 2, 3, 4].map(n => ({ texts: column(72, 120, [`Words on page ${n}.`]) }));
+    const r = await drop(makePdf(pages), 'long.pdf');
+    assert.equal(r.input, 'Words on page 1.\n\nWords on page 2.\n\nWords on page 3.\n\nWords on page 4.');
+    assert.match(await page.locator('#pdf-pages-wrap').innerText(), /of 4/);
+    await page.locator('#pdf-pages').fill('2-3');
+    await page.waitForFunction(() => document.getElementById('input').value === 'Words on page 2.\n\nWords on page 3.');
+    assert.match(await page.evaluate(() => intermediateMarkdown), /^Words on page 2\.\n\nWords on page 3\.$/);
+    await page.locator('#pdf-pages').fill('1, 4');
+    await page.waitForFunction(() => document.getElementById('input').value === 'Words on page 1.\n\nWords on page 4.');
+    await page.locator('#pdf-pages').fill('9');
+    await page.waitForFunction(() => /Pick pages between 1 and 4/.test(document.getElementById('pdf-status').textContent));
+    assert.equal(await page.locator('#input').inputValue(), 'Words on page 1.\n\nWords on page 4.');
+    await page.locator('#pdf-pages').fill('');
+    await page.waitForFunction(() => document.getElementById('input').value.endsWith('page 4.') && document.getElementById('input').value.startsWith('Words on page 1.\n\nWords on page 2.'));
+});
+
+test('a one-page PDF has no page picker', async () => {
+    await drop(makePdf([{ texts: column(72, 100, ['Only one page here.']) }]));
+    assert.equal(await page.locator('#pdf-pages-wrap').isVisible(), false);
 });
 
 test('a scan says so plainly and leaves the box empty', async () => {
