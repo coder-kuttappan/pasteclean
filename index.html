@@ -176,7 +176,7 @@
             .from .under { justify-content: space-between; min-height: 48px; }
             #change-source { display: inline-block; min-height: 44px; }
             .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
-            #pdf-switch button, #pdf-select, #pdf-whole { min-height: 40px; }
+            #pdf-switch button, #pdf-select, #pdf-whole, #pdf-back { min-height: 40px; }
             .under label { min-height: 44px; } .under select { height: 40px; }
             .field { height: 190px; } .to .field { height: 300px; }
             .filled .from .field { height: 104px; }
@@ -257,6 +257,7 @@
                 <span id="pdf-switch" role="group" aria-label="Show the PDF as" hidden><button id="pdf-as-pages" onclick="setPdfView('pages')">Pages</button><button id="pdf-as-text" onclick="setPdfView('text')">Text</button></span>
                 <button class="text-btn" id="pdf-select" onclick="toggleAreaSelect()" hidden>Select area</button>
                 <button class="text-btn" id="pdf-whole" onclick="takeAreas(viewer, [])" hidden>Use whole document</button>
+                <button class="text-btn" id="pdf-back" onclick="takeAreas(viewer, viewer.areas)" hidden>Undo my edits and use the PDF's text</button>
                 <span id="pdf-hint" hidden>Drag a box around the part you want. Draw more to add them.</span>
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
@@ -2536,11 +2537,13 @@ function showPdfView() {
     document.getElementById('pdf-view').hidden = !pages;
     document.getElementById('pdf-view').classList.toggle('selecting', !!viewer?.selecting);
     const select = document.getElementById('pdf-select');
-    select.hidden = !pages;
+    const edited = !!viewer && !droppedPdf; // boxing now would overwrite what they typed
+    select.hidden = !pages || edited;
+    document.getElementById('pdf-back').hidden = !pages || !edited;
     select.textContent = viewer?.selecting ? 'Done selecting' : 'Select area';
     select.setAttribute('aria-pressed', !!viewer?.selecting);
-    document.getElementById('pdf-whole').hidden = !viewer?.areas.length || !!pdfReading;
-    document.getElementById('pdf-hint').hidden = !(pages && viewer.selecting);
+    document.getElementById('pdf-whole').hidden = !viewer?.areas.length || !!pdfReading || edited;
+    document.getElementById('pdf-hint').hidden = !(pages && viewer.selecting && !edited);
     document.getElementById('input').hidden = pages;
     document.getElementById('from').classList.toggle('paging', pages);
     if (pages) {
@@ -2562,7 +2565,7 @@ function showAreas(view) {
             remove.textContent = '×';
             remove.setAttribute('aria-label', `Remove this area on page ${box.n}`);
             remove.onclick = () => takeAreas(view, view.areas.filter(a => a !== area));
-            outline.append(remove);
+            if (droppedPdf) outline.append(remove);
             box.element.append(outline);
         }
     }
@@ -2590,7 +2593,7 @@ function toggleAreaSelect() {
 document.getElementById('pdf-view').addEventListener('pointerdown', e => {
     const view = viewer;
     const element = e.target.closest('.pdf-page');
-    if (!view?.selecting || !element || e.button !== 0 || e.target.closest('button')) return;
+    if (!view?.selecting || !droppedPdf || !element || e.button !== 0 || e.target.closest('button')) return;
     e.preventDefault();
     const n = view.boxes.find(b => b.element === element).n;
     const { width, height } = view.pages[n - 1];
@@ -2623,7 +2626,9 @@ document.getElementById('pdf-view').addEventListener('pointerdown', e => {
             setPdfNote("There's no text I can read inside that box, so I left it out.");
             return;
         }
-        takeAreas(view, [...view.areas, area]);
+        // A bigger box drawn over smaller ones replaces them, so nothing comes out twice
+        const inside = a => a.n === n && a.x0 >= area.x0 && a.x1 <= area.x1 && a.y0 >= area.y0 && a.y1 <= area.y1;
+        takeAreas(view, [...view.areas.filter(a => !inside(a)), area]);
     };
     element.addEventListener('pointermove', move);
     element.addEventListener('pointerup', end);
@@ -3726,7 +3731,7 @@ function pdfAreasText(file, areas, original) {
 // Put the chosen pages (all when `numbers` is null) in the box. Returns false
 // when they have no text, leaving the box as it was
 function pdfFill(file, numbers) {
-    const chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
+    let chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
     const opts = { keepRepeats: !!file.keepRepeats };
     const areas = file.areas?.length ? file.areas : null;
     let result = areas ? pdfAreasText(file, areas) : pdfToText(chosen, opts);
@@ -3737,9 +3742,14 @@ function pdfFill(file, numbers) {
         : pdfToText(chosen.map(p => ({ ...p, items: p.original || p.items })), opts);
     const fixed = !other || file.fixed !== false;
     if (!fixed) [result, other] = [other, result];
+    if (areas) chosen = [...new Set(areas.map(a => a.n))].map(n => file.pages[n - 1]);
     const scanned = result.emptyPages.map(i => numbers ? numbers[i - 1] : i);
     const cjk = "Some text is in an older Chinese, Japanese or Korean font that I can't read here, so it's missing.";
     if (!result.plain.trim()) {
+        if (areas) {
+            setPdfNote("There's no text I can read inside that box, so I left it out.");
+            return false;
+        }
         if (numbers) {
             setPdfNote(`There's no text I can read on ${numbers.length === 1 ? 'that page' : 'those pages'}, so I left the box as it was.`);
             return false;

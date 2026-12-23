@@ -489,7 +489,7 @@ test('the left box shows the PDF page itself, with nothing blocked or fetched el
 
 test('Text shows the words, and editing them keeps the pages to go back to', async () => {
     await drop(onePage('A word to fix.'));
-    await page.getByRole('button', { name: 'Text' }).click();
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
     assert.equal(await page.locator('#input').inputValue(), 'A word to fix.');
     await page.locator('#input').pressSequentially(' More.');
     assert.match(await page.evaluate(() => intermediateMarkdown), /More/);
@@ -547,7 +547,7 @@ test('a scan opened after another file does not keep that file\'s text', async (
     await drawn();
     assert.equal(await page.locator('#pdf-status').isVisible(), true);
     assert.equal(await page.locator('#btn-copy').isDisabled(), true);
-    await page.getByRole('button', { name: 'Text' }).click();
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
     assert.doesNotMatch(await page.locator('body').innerText(), /first file/);
 });
 
@@ -634,4 +634,28 @@ test('boxes stay when switching to Text and back, and a new file starts clean', 
     await drawn();
     assert.equal(await page.locator('.pdf-area').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Use whole document' }).isVisible(), false);
+});
+
+test('boxes never overwrite typed edits, until asked', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 80], [400, 120]);
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
+    await page.locator('#input').fill('My own words.');
+    await page.getByRole('button', { name: 'Pages' }).click();
+    await drawn();
+    await drag([50, 180], [400, 215]);
+    assert.equal((await state()).input, 'My own words.');
+    assert.equal(await page.getByRole('button', { name: 'Use whole document' }).isVisible(), false);
+    await page.getByRole('button', { name: /Undo my edits/ }).click();
+    assert.equal((await state()).input, 'Top paragraph here.');
+});
+
+test('a bigger box replaces the box inside it', async () => {
+    await drop(boxed());
+    await select();
+    await drag([60, 85], [300, 115]);
+    await drag([40, 60], [500, 230]);
+    assert.equal(await page.locator('.pdf-area').count(), 1);
+    assert.equal((await state()).input.match(/Top paragraph/g).length, 1);
 });
