@@ -68,10 +68,14 @@
     async function insert(editor, result) {
         const { el, doc, rich } = editor;
         if (!rich) {
-            // A plain box (a subject line, say): its own undo covers this
-            const before = el.value;
+            // A plain box (a subject line, say): its own undo covers this. The
+            // box announces the change, so its words needn't be read to know.
+            let changed = false;
+            const seen = () => { changed = true; };
+            el.addEventListener('input', seen);
             doc.execCommand('insertText', false, result.plain);
-            return el.value !== before ? 'text' : null;
+            el.removeEventListener('input', seen);
+            return changed ? 'text' : null;
         }
         const watcher = watch(el);
         try {

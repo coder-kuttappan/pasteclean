@@ -56,7 +56,16 @@ async function cleanClipboard(destination) {
     }
 }
 
-async function pasteInto(tab, frameId, destination = PasteCleanSites.destinationFor(tab.url)) {
+// One paste at a time: pressing the shortcut twice must not open two hidden
+// pages or close one while it's still reading
+let queue = Promise.resolve();
+function pasteInto(...args) {
+    const run = queue.then(() => pasteNow(...args));
+    queue = run.catch(() => {});
+    return run;
+}
+
+async function pasteNow(tab, frameId, destination = PasteCleanSites.destinationFor(tab.url)) {
     if (!destination) {
         await flagButton(tab, 'PasteClean only pastes in Gmail and Outlook on the web.');
         return { ok: false, reason: 'not-a-mail-site' };

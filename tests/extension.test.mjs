@@ -278,6 +278,18 @@ test('a paste that would lose numbers is refused, and the clipboard is untouched
     assert.deepEqual(await clipboard(), { html, plain });
 });
 
+test('pressing the shortcut twice quickly pastes twice, cleanly', { skip }, async () => {
+    await copy('<p class=MsoNormal>Twice<o:p></o:p></p>', 'Twice');
+    await cursorAfter(gmail, 'hall booking.');
+    await gmail.bringToFront();
+    const results = await worker.evaluate(async url => {
+        const [tab] = (await chrome.tabs.query({})).filter(t => t.url === url);
+        return Promise.all([__pasteCleanPasteInto(tab, 0, 'gmail'), __pasteCleanPasteInto(tab, 0, 'gmail')]);
+    }, gmail.url());
+    assert.deepEqual(results.map(r => r.ok), [true, true], JSON.stringify(results));
+    assert.equal((await visible(gmail.locator('#editor'))).match(/Twice/g).length, 2);
+});
+
 // Run last. The extension itself never sends anything. The only requests are
 // for pictures that were in what was copied, which the email editor shows,
 // just as it would after an ordinary paste.

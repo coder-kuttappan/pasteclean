@@ -91,7 +91,6 @@
                         && !(name === 'style' && !safeStyle(value));
                     if (!keep) el.removeAttribute(name);
                 }
-                if (tag === 'A') { el.setAttribute('rel', 'noopener noreferrer'); el.setAttribute('target', '_blank'); }
             }
         };
         walk(doc.body);
