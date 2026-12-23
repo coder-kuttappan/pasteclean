@@ -171,6 +171,7 @@
             .from .under { justify-content: space-between; min-height: 48px; }
             #change-source { display: inline-block; min-height: 44px; }
             .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
+            #pdf-switch button { min-height: 40px; }
             .under label { min-height: 44px; } .under select { height: 40px; }
             .field { height: 190px; } .to .field { height: 300px; }
             .filled .from .field { height: 104px; }
@@ -3570,6 +3571,7 @@ async function openPdf(file) {
         if (!current()) return;
         pdfReading = null;
         droppedPdf = null;
+        updateBench(); // first, or it would wipe the message when the box has text
         setPdfNote(e?.name === 'PasswordException'
             ? "This PDF is locked with a password, so I can't open it here. Open it in your PDF app and copy the text instead."
             : e?.name === 'ReaderNotLoaded'
@@ -3577,7 +3579,6 @@ async function openPdf(file) {
                 : e?.name === 'TooSlow'
                     ? "This PDF was taking too long to read, so I stopped. Open it in your PDF app and copy the text instead."
                     : "I couldn't read this PDF. Open it in your PDF app and copy the text instead.");
-        updateBench();
         return;
     }
     if (!current()) return; // they typed, pasted, cleared or cancelled meanwhile
@@ -3585,7 +3586,14 @@ async function openPdf(file) {
     document.getElementById('pdf-pages').value = '';
     document.getElementById('pdf-pages-count').textContent = `of ${pages.length}`;
     openPdfView(file, pages);
-    if (!pdfFill({ name: file.name, pages, missingCmap: pages.missingCmap }, null)) updateBench();
+    if (!pdfFill({ name: file.name, pages, missingCmap: pages.missingCmap }, null)) {
+        // Nothing to read: the last text must not sit beside this file's pages
+        const why = pdfNote;
+        document.getElementById('input').value = '';
+        pastedHTML = pastedPlain = '';
+        runPipeline();
+        setPdfNote(why);
+    }
 }
 
 // Put the chosen pages (all when `numbers` is null) in the box. Returns false

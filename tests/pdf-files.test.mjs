@@ -538,3 +538,22 @@ test('on a phone the pages get a usable height', async () => {
     assert.ok((await page.locator('#pdf-view').boundingBox()).height >= 300);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
+
+test('a scan opened after another file does not keep that file\'s text', async () => {
+    await drop(onePage('Words from the first file.'));
+    const r = await drop(makePdf([{ drawing: true }]), 'scan.pdf');
+    assert.match(r.status, /most likely a scan/);
+    assert.equal(r.input, '');
+    await drawn();
+    assert.equal(await page.locator('#pdf-status').isVisible(), true);
+    assert.equal(await page.locator('#btn-copy').isDisabled(), true);
+    await page.getByRole('button', { name: 'Text' }).click();
+    assert.doesNotMatch(await page.locator('body').innerText(), /first file/);
+});
+
+test('a broken file opened after a good one still says why', async () => {
+    await drop(onePage('Still here.'));
+    const r = await drop(Buffer.from('%PDF-1.4 not really'), 'bad.pdf');
+    assert.match(r.status, /couldn't read this PDF/);
+    assert.equal(await page.locator('#pdf-status').isVisible(), true);
+});
