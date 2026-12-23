@@ -243,6 +243,7 @@
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
                 <label id="pdf-pages-wrap" class="hidden">Pages <input id="pdf-pages" type="text" inputmode="numeric" placeholder="all" autocomplete="off" spellcheck="false"> <span id="pdf-pages-count"></span></label>
                 <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button><button class="text-btn" id="pdf-repeats" hidden onclick="pdfToggleRepeats()">Show them</button></span>
+                <button class="text-btn hidden" id="pdf-hindi" onclick="swapPdfText()"></button>
             </div>
             <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
             <div class="foot">
@@ -517,6 +518,8 @@ function updateBench() {
     // Open a PDF: on the start screen, in PDF mode, and after pasting text copied from a PDF
     show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || (sourceIsAutomatic && !filled)));
     show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1);
+    show('pdf-hindi', !!(pdfNote && droppedPdf?.other && !pdfReading));
+    if (droppedPdf?.other) document.getElementById('pdf-hindi').textContent = droppedPdf.fixed ? "Show the PDF's own text" : 'Show the rebuilt Hindi';
     document.getElementById('input').placeholder = currentInputMode === 'pdf'
         ? 'Paste text from a PDF here, or open the PDF file...' : 'Paste your text here...';
 
@@ -2374,7 +2377,7 @@ function clearAll() {
 
 const PDFJS_DIR = 'lib/pdfjs-6.5.438/';
 let pdfjsReady = null;
-let droppedPdf = null; // { name, pages, missingCmap, plain, markdown } while its text is in the box
+let droppedPdf = null; // { name, pages, missingCmap, plain, markdown, other, fixed } while its text is in the box
 let pdfReading = null; // { name, stop } while a file is being read
 let pdfNote = '';      // what the app says about the last PDF, shown under the box
 let pdfTimeLimit = 90000; // ms before giving up on a file
@@ -2408,7 +2411,10 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
         }
     }
     const task = lib.getDocument({ data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false,
-        useWorkerFetch: false, BinaryDataFactory: NoDownloads });
+        useWorkerFetch: false, BinaryDataFactory: NoDownloads,
+        // Keeps each font's name and file, for rebuilding broken Hindi text
+        fontExtraProperties: true });
+    const hindi = hindiReader();
     const read = async () => {
         const doc = await task.promise;
         const pages = [];
@@ -2431,9 +2437,11 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
                     it.str = it.str.split(/(\s+)/).map(w => /\s/.test(w) ? w : w.replace(/(.)\1/gu, '$1')).join('');
                 }
                 const [a, b, c, d, x, y] = lib.Util.transform(view.transform, it.transform);
-                items.push({ str: it.str, x, y, a, b, c, d, w: it.width, rtl: it.dir === 'rtl' });
+                items.push({ str: it.str, x, y, a, b, c, d, w: it.width, rtl: it.dir === 'rtl', font: it.fontName });
             }
-            pages.push({ width: view.width, height: view.height, items, number: n });
+            // Broken Hindi text is rebuilt; the text as the PDF gave it is kept too
+            const hindiFix = await hindi.repair(lib, page, view, items);
+            pages.push({ width: view.width, height: view.height, items: hindiFix?.items || items, number: n, original: hindiFix?.items && items, hindi: hindiFix?.found });
             page.cleanup();
         }
         pages.missingCmap = missingCmap;
@@ -2449,6 +2457,384 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
         clearTimeout(timer);
         task.destroy();
     }
+}
+
+// ----------------------------------------------------------------------------
+// BROKEN HINDI TEXT. Many Hindi PDFs (court orders above all) copy out as
+// garbage, though they print fine. Two kinds are rebuilt here:
+// - Old fonts, Kruti Dev and DevLys: the PDF stores Latin keystrokes, which
+//   are turned into Unicode Hindi.
+// - Lohit fonts whose text map is broken: each letter is named by its shape
+//   instead, from a table made from the free (OFL) Lohit fonts.
+// Other Hindi fonts (Mangal and the like) are left exactly as the PDF gives them.
+// The tables are fetched from this site only when a PDF needs them.
+// ----------------------------------------------------------------------------
+
+const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys/i;
+const HINDI_LOHIT_FONT = /lohit/i;
+const HINDI_OTHER_FONT = /mangal|kokila|nirmala|aparajita|utsaah|chanakya|shree|walkman|akruti|aps-?dv|noto ?(?:sans|serif) ?deva|sanskrit/i;
+// Text that is worth a closer look: Hindi letters (or the Ethiopic letters
+// that broken Lohit maps produce), or keystrokes typed for Kruti Dev
+const HINDI_HINT = /[\u0900-\u097F\u1200-\u137F]/;
+const HINDI_KRUTI_HINT = /[a-zA-Z\u00C0-\u00FF][;{\[][a-zA-Z]|[a-zA-Z]kZ\b|(?<![\w'’])(?:ds|dh|dk|gS|esa|vkSj|dks|rFkk|fd)(?![\w'’])/g;
+let hindiTablesReady = null;
+
+function loadHindiTables() {
+    hindiTablesReady ??= Promise.all([
+        import('./lib/legacy-fonts-to-unicode-1.0.0/krutidev.js'),
+        import('./lib/hindi-lohit-shapes.js'),
+    ]).then(([kruti, shapes]) => ({ kruti, shapes: shapes.default }))
+        .catch(e => { hindiTablesReady = null; throw e; });
+    return hindiTablesReady;
+}
+
+// A key for each TrueType glyph's outline: the same in any subset of the same
+// font, whatever character code the PDF gives the glyph
+function hindiShapeHash(s) {
+    // cyrb53: a quick 53-bit string hash, written out in base 36
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+// Returns { keyOf(fontChar) -> key or null, keyOfGlyph(gid) } for a TrueType
+// font file (Uint8Array), or null if it isn't one we can read
+function hindiFontShapes(bytes) {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const u16 = o => v.getUint16(o), i16 = o => v.getInt16(o), u32 = o => v.getUint32(o);
+    const tables = {};
+    try {
+        const n = u16(4);
+        for (let i = 0; i < n; i++) {
+            const r = 12 + 16 * i;
+            tables[String.fromCharCode(bytes[r], bytes[r + 1], bytes[r + 2], bytes[r + 3])] = u32(r + 8);
+        }
+        if (!tables.glyf || !tables.loca || !tables.head || !tables.maxp) return null;
+    } catch { return null; }
+    const numGlyphs = u16(tables.maxp + 4);
+    const longLoca = i16(tables.head + 50) === 1;
+    const loca = g => longLoca ? u32(tables.loca + 4 * g) : 2 * u16(tables.loca + 2 * g);
+    const nMetrics = tables.hhea ? u16(tables.hhea + 34) : 0;
+    const advance = g => !tables.hmtx || !nMetrics ? 0 : u16(tables.hmtx + 4 * Math.min(g, nMetrics - 1));
+
+    // Character code -> glyph, from the first usable cmap subtable
+    const cmap = new Map();
+    if (tables.cmap) {
+        const c = tables.cmap, count = u16(c + 2);
+        for (let i = 0; i < count && !cmap.size; i++) {
+            const at = c + u32(c + 4 + 8 * i + 4), format = u16(at);
+            try {
+                if (format === 4) {
+                    const segs = u16(at + 6) / 2, ends = at + 14, starts = ends + 2 * segs + 2, deltas = starts + 2 * segs, ranges = deltas + 2 * segs;
+                    for (let s = 0; s < segs; s++) {
+                        const start = u16(starts + 2 * s), end = u16(ends + 2 * s), delta = i16(deltas + 2 * s), range = u16(ranges + 2 * s);
+                        for (let ch = start; ch <= end && ch !== 0xffff; ch++) {
+                            let g;
+                            if (!range) g = (ch + delta) & 0xffff;
+                            else {
+                                g = u16(ranges + 2 * s + range + 2 * (ch - start));
+                                if (g) g = (g + delta) & 0xffff;
+                            }
+                            if (g) cmap.set(ch, g);
+                        }
+                    }
+                } else if (format === 12) {
+                    const groups = u32(at + 12);
+                    for (let k = 0; k < groups; k++) {
+                        const r = at + 16 + 12 * k, start = u32(r), end = u32(r + 4), g0 = u32(r + 8);
+                        for (let ch = start; ch <= end && ch - start < 65536; ch++) cmap.set(ch, g0 + ch - start);
+                    }
+                } else if (format === 0) {
+                    for (let ch = 0; ch < 256; ch++) if (bytes[at + 6 + ch]) cmap.set(ch, bytes[at + 6 + ch]);
+                } else if (format === 6) {
+                    const first = u16(at + 6), n = u16(at + 8);
+                    for (let k = 0; k < n; k++) if (u16(at + 10 + 2 * k)) cmap.set(first + k, u16(at + 10 + 2 * k));
+                }
+            } catch { cmap.clear(); }
+        }
+    }
+
+    // A glyph's points, contour by contour, with composites resolved
+    const points = (g, depth = 0) => {
+        if (g >= numGlyphs || depth > 8) return [];
+        const start = tables.glyf + loca(g), end = tables.glyf + loca(g + 1);
+        if (end <= start) return [];
+        const contours = i16(start);
+        if (contours >= 0) {
+            const endPts = [];
+            for (let k = 0; k < contours; k++) endPts.push(u16(start + 10 + 2 * k));
+            const total = contours ? endPts[contours - 1] + 1 : 0;
+            let p = start + 10 + 2 * contours;
+            p += 2 + u16(p); // instructions
+            const flags = [];
+            while (flags.length < total) {
+                const f = bytes[p++];
+                flags.push(f);
+                if (f & 8) { let r = bytes[p++]; while (r--) flags.push(f); }
+            }
+            const read = (short, same) => {
+                const out = [];
+                let val = 0;
+                for (const f of flags) {
+                    if (f & short) { const d = bytes[p++]; val += f & same ? d : -d; }
+                    else if (!(f & same)) { val += i16(p); p += 2; }
+                    out.push(val);
+                }
+                return out;
+            };
+            const xs = read(2, 16), ys = read(4, 32);
+            const out = [];
+            let k0 = 0;
+            for (const e of endPts) {
+                const c = [];
+                for (let k = k0; k <= e; k++) c.push([xs[k], ys[k], flags[k] & 1]);
+                out.push(c);
+                k0 = e + 1;
+            }
+            return out;
+        }
+        // Composite glyph: parts moved (and maybe scaled) into place
+        const out = [];
+        let p = start + 10, more = true;
+        while (more) {
+            const flags = u16(p), part = u16(p + 2);
+            p += 4;
+            let dx, dy;
+            if (flags & 1) { dx = i16(p); dy = i16(p + 2); p += 4; }
+            else { dx = (bytes[p] << 24) >> 24; dy = (bytes[p + 1] << 24) >> 24; p += 2; }
+            let a = 1, b = 0, c = 0, d = 1;
+            const f2 = o => i16(o) / 16384;
+            if (flags & 8) { a = d = f2(p); p += 2; }
+            else if (flags & 0x40) { a = f2(p); d = f2(p + 2); p += 4; }
+            else if (flags & 0x80) { a = f2(p); b = f2(p + 2); c = f2(p + 4); d = f2(p + 6); p += 8; }
+            if (!(flags & 2)) { dx = dy = 0; } // point-matched parts are rare; treat as unmoved
+            for (const contour of points(part, depth + 1)) {
+                out.push(contour.map(([x, y, on]) => [Math.round(a * x + c * y + dx), Math.round(b * x + d * y + dy), on]));
+            }
+            more = !!(flags & 0x20);
+        }
+        return out;
+    };
+
+    const keys = new Map();
+    const keyOfGlyph = g => {
+        if (keys.has(g)) return keys.get(g);
+        let key = null;
+        try {
+            const pts = points(g);
+            if (pts.length) key = hindiShapeHash(advance(g) + '|' + pts.map(c => c.map(q => q.join(',')).join(' ')).join('/'));
+        } catch { key = null; }
+        keys.set(g, key);
+        return key;
+    };
+    const keyOf = ch => {
+        if (ch == null || ch === '') return null;
+        const g = cmap.get(typeof ch === 'number' ? ch : ch.codePointAt(0));
+        return g ? keyOfGlyph(g) : null;
+    };
+    return { keyOf, keyOfGlyph, cmap, numGlyphs };
+}
+
+// Every glyph a page draws, with its position (PDF units, y up), font and size
+function hindiPageGlyphs(lib, page, ops) {
+    const { OPS, Util } = lib;
+    const mul = (m, n) => Util.transform(n, m);
+    const out = [];
+    let st = { ctm: [1, 0, 0, 1, 0, 0], font: null, size: 0, cs: 0, ws: 0, hs: 1, lead: 0, rise: 0 };
+    const stack = [];
+    let tm = [1, 0, 0, 1, 0, 0], tlm = tm;
+    const move = (tx, ty) => { tlm = mul([1, 0, 0, 1, tx, ty], tlm); tm = tlm; };
+    let run = 0;
+    const show = glyphs => {
+        run++;
+        let k = 0;
+        for (const g of glyphs) {
+            if (typeof g === 'number') { tm = mul([1, 0, 0, 1, -g / 1000 * st.size * st.hs, 0], tm); continue; }
+            if (!g) continue;
+            const m = mul(mul([st.size * st.hs, 0, 0, st.size, 0, st.rise], tm), st.ctm);
+            const w = (g.width ?? 0) / 1000;
+            out.push({ m, x: m[4], y: m[5], sz: Math.hypot(m[2], m[3]), adv: w * Math.hypot(m[0], m[1]),
+                font: st.font, ch: g.fontChar, uni: g.unicode ?? '', space: !!g.isSpace, run, k: k++ });
+            tm = mul([1, 0, 0, 1, (w * st.size + st.cs + (g.isSpace ? st.ws : 0)) * st.hs, 0], tm);
+        }
+    };
+    for (let i = 0; i < ops.fnArray.length; i++) {
+        const a = ops.argsArray[i];
+        switch (ops.fnArray[i]) {
+            case OPS.save: stack.push({ ...st }); break;
+            case OPS.restore: if (stack.length) st = stack.pop(); break;
+            case OPS.transform: st = { ...st, ctm: mul(a, st.ctm) }; break;
+            case OPS.beginText: tm = tlm = [1, 0, 0, 1, 0, 0]; break;
+            case OPS.paintFormXObjectBegin: stack.push({ ...st }); if (a[0]?.length === 6) st = { ...st, ctm: mul(a[0], st.ctm) }; break;
+            case OPS.paintFormXObjectEnd: if (stack.length) st = stack.pop(); break;
+            case OPS.setFont: {
+                let font = null;
+                try { font = page.commonObjs.get(a[0]); } catch { /* a font PDF.js couldn't load */ }
+                st = { ...st, font: font && { id: a[0], name: font.name || '', data: font.data }, size: a[1] };
+                break;
+            }
+            case OPS.setTextMatrix: tm = tlm = Array.from(a[0]?.length === 6 ? a[0] : a).slice(0, 6); break;
+            case OPS.moveText: move(a[0], a[1]); break;
+            case OPS.setLeadingMoveText: st = { ...st, lead: -a[1] }; move(a[0], a[1]); break;
+            case OPS.nextLine: move(0, -st.lead); break;
+            case OPS.setLeading: st = { ...st, lead: a[0] }; break;
+            case OPS.setCharSpacing: st = { ...st, cs: a[0] }; break;
+            case OPS.setWordSpacing: st = { ...st, ws: a[0] }; break;
+            case OPS.setHScale: st = { ...st, hs: a[0] / 100 }; break;
+            case OPS.setTextRise: st = { ...st, rise: a[0] }; break;
+            case OPS.showText: case OPS.showSpacedText: show(a[0]); break;
+            case OPS.nextLineShowText: move(0, -st.lead); show(a[0]); break;
+            case OPS.nextLineSetSpacingShowText: st = { ...st, ws: a[0], cs: a[1] }; move(0, -st.lead); show(a[2]); break;
+        }
+    }
+    return out;
+}
+
+// Lohit draws letters in the order they are seen: put the short i (ि) after
+// its consonants and the reph (र् drawn on top) before them
+function hindiShapeWord(labels) {
+    const consonant = s => /^[\u0915-\u0939\u0958-\u095F]/.test(s) && !/\u094D$/.test(s);
+    const half = s => /\u094D$/.test(s);
+    const after = s => /^[\u093E-\u094C\u0901-\u0903\u093C\u0962\u0963]+$/.test(s) && s !== '\u093F';
+    const a = labels.flatMap(l => l.split('|'));
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== '\u093F' && a[i] !== '\u093F\u0902') continue;
+        let j = i + 1;
+        while (j < a.length && half(a[j])) j++;
+        if (j < a.length && consonant(a[j])) { a.splice(j, 0, a.splice(i, 1)[0]); i = j; }
+    }
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== '\u0930\u094D_reph') continue;
+        let j = i - 1;
+        while (j >= 0 && (after(a[j]) || a[j] === '\u093F' || a[j] === '\u093F\u0902')) j--;
+        if (j >= 0 && consonant(a[j])) { j--; while (j >= 0 && half(a[j])) j--; }
+        a.splice(i, 1);
+        a.splice(j + 1, 0, '\u0930\u094D');
+    }
+    return a.join('');
+}
+
+// Signs inside a syllable in Unicode order
+const hindiTidy = t => t.normalize('NFC')
+    .replace(/([\u0901\u0902])([\u093E-\u094C]+)/g, '$2$1')
+    .replace(/\u093E\u0947|\u0947\u093E/g, '\u094B')
+    .replace(/\u093E\u0948|\u0948\u093E/g, '\u094C')
+    .replace(/([\u0901\u0902])([\u093E-\u094C]+)/g, '$2$1');
+
+// One reader per file: it remembers each font's shapes from page to page
+function hindiReader() {
+    const fonts = new Map();
+    let oldFontSeen = false;
+    const fontInfo = (f, shapes) => {
+        if (!fonts.has(f.id)) {
+            const kind = HINDI_OLD_FONT.test(f.name) ? 'old' : HINDI_LOHIT_FONT.test(f.name) ? 'lohit'
+                : HINDI_OTHER_FONT.test(f.name) ? 'other' : 'plain';
+            const info = { kind, name: f.name.replace(/^[A-Z]{6}\+/, '') };
+            if (kind === 'lohit') {
+                const keys = f.data ? hindiFontShapes(f.data) : null;
+                const cache = new Map();
+                info.label = ch => {
+                    if (!cache.has(ch)) { const key = keys?.keyOf(ch); cache.set(ch, key ? (shapes[key] ?? null) : undefined); }
+                    return cache.get(ch); // text, null for a shape the table doesn't know, undefined for no shape (a space)
+                };
+            }
+            fonts.set(f.id, info);
+        }
+        return fonts.get(f.id);
+    };
+
+    async function repair(lib, page, view, items) {
+        const text = items.map(it => it.str).join(' ');
+        if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3)) return null;
+        let tables;
+        try { tables = await loadHindiTables(); } catch { return null; }
+        const glyphs = hindiPageGlyphs(lib, page, await page.getOperatorList())
+            .filter(g => g.font && g.sz > 0)
+            .map(g => ({ ...g, info: fontInfo(g.font, tables.shapes) }));
+        const found = { old: 0, lohit: 0, unknown: 0, other: [], skipped: [] };
+        for (const info of new Set(glyphs.map(g => g.info))) if (info.kind === 'other') found.other.push(info.name);
+        // A font is rebuilt only if its text runs straight across (slanted is
+        // fine) and, for Lohit, if the table knows nearly all its shapes.
+        // Otherwise it's left as the PDF gives it
+        const fix = new Set();
+        for (const [id, info] of fonts) {
+            const own = glyphs.filter(g => g.font.id === id);
+            if (!own.length || (info.kind !== 'old' && info.kind !== 'lohit')) continue;
+            if (own.some(g => Math.abs(g.m[1]) > 0.01 * g.sz || g.m[0] <= 0 || g.m[3] <= 0)) { found.skipped.push(info.name); continue; }
+            // Losing text is worse than leaving it broken: if this reading of the
+            // page found less of the font's text than PDF.js's own, leave it
+            const solid = t => t.replace(/\s+/g, '').length;
+            const ownText = items.filter(it => it.font === id).reduce((n, it) => n + solid(it.str), 0);
+            if (own.reduce((n, g) => n + solid(g.uni), 0) < 0.95 * ownText) { found.skipped.push(info.name); continue; }
+            if (info.kind === 'lohit') {
+                const shaped = own.map(g => info.label(g.ch)).filter(l => l !== undefined);
+                if (shaped.filter(l => l !== null).length < 0.9 * shaped.length) { found.skipped.push(info.name); continue; }
+            }
+            fix.add(id);
+            if (info.kind === 'old') oldFontSeen = true;
+        }
+        if (!fix.size) return found.other.length ? { found } : null;
+
+        // Lines, top to bottom, each in reading order. Old fonts keep the order
+        // the PDF draws them in (Word nudges their marks a little); Lohit goes
+        // by position, with marks that take no room just before the next letter
+        const lines = [];
+        for (const g of glyphs.filter(g => fix.has(g.font.id)).sort((p, q) => q.y - p.y || p.x - q.x)) {
+            const line = lines.find(l => Math.abs(l.y - g.y) < 0.35 * Math.max(l.sz, g.sz));
+            if (line) line.g.push(g); else lines.push({ y: g.y, sz: g.sz, g: [g] });
+        }
+        const out = [];
+        for (const line of lines) {
+            const runX = new Map();
+            for (const g of line.g) if (!runX.has(g.run) || g.x < runX.get(g.run)) runX.set(g.run, g.x);
+            const at = g => g.info.kind === 'old' ? runX.get(g.run) : g.x - (g.adv < 0.05 * g.sz ? 0.15 * g.sz : 0);
+            line.g.sort((p, q) => at(p) - at(q) || p.run - q.run || p.k - q.k);
+            // Words: split at spaces, wide gaps and changes of font
+            const words = [];
+            let word = null, end = null;
+            for (const g of line.g) {
+                const blank = g.info.kind === 'old' ? g.uni !== '' && !g.uni.trim() : g.info.label(g.ch) === undefined;
+                const gap = end !== null && g.x - end > 0.22 * g.sz;
+                if (blank || gap || !word || word.info !== g.info) { if (word?.g.length) words.push(word); word = { info: g.info, g: [] }; }
+                if (!blank) word.g.push(g);
+                end = Math.max(end ?? -Infinity, g.x + g.adv);
+            }
+            if (word?.g.length) words.push(word);
+            for (const w of words) {
+                let str;
+                if (w.info.kind === 'old') {
+                    // Word turns a straight apostrophe into a curly one, which Kruti Dev reads as another letter
+                    str = tables.kruti.toUnicode(w.g.map(g => g.uni).join('').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"'));
+                    found.old++;
+                } else {
+                    // A shape the table doesn't know keeps the PDF's own letter only if
+                    // that is a Hindi letter; anything else (often Ethiopic) shows as �
+                    str = hindiShapeWord(w.g.map(g => {
+                        const l = w.info.label(g.ch);
+                        if (l != null) return l;
+                        const own = /^[\u0900-\u097F]+$/.test(g.uni) ? g.uni : '\uFFFD';
+                        if (own === '\uFFFD') found.unknown++;
+                        return own;
+                    }));
+                    found.lohit++;
+                }
+                str = hindiTidy(str).replace(/_reph/g, '');
+                if (!str.trim()) continue;
+                const first = w.g.reduce((p, q) => (q.x < p.x ? q : p));
+                const x1 = Math.max(...w.g.map(g => g.x + g.adv));
+                const [a, b, c, d, x, y] = lib.Util.transform(view.transform, [first.m[0], 0, 0, first.m[3], first.x, line.y]);
+                out.push({ str, x, y, a, b, c, d, w: x1 - first.x, rtl: false, font: first.font.id });
+            }
+        }
+        return { items: [...items.filter(it => !fix.has(it.font)), ...out], found };
+    }
+    return { repair };
 }
 
 const PDF_BULLET = /^(?:[•●▪■◦○‣∙·►▸➢➤✓✔❖◆♦\-–—*]|[\uE000-\uF8FF])$/;
@@ -3041,7 +3427,13 @@ async function openPdf(file) {
 // when they have no text, leaving the box as it was
 function pdfFill(file, numbers) {
     const chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
-    const result = pdfToText(chosen, { keepRepeats: !!file.keepRepeats });
+    const opts = { keepRepeats: !!file.keepRepeats };
+    let result = pdfToText(chosen, opts);
+    // Rebuilt Hindi: the text exactly as the PDF gave it is kept too, and the
+    // box shows whichever the person picked last
+    let other = chosen.some(p => p.original) ? pdfToText(chosen.map(p => ({ ...p, items: p.original || p.items })), opts) : null;
+    const fixed = !other || file.fixed !== false;
+    if (!fixed) [result, other] = [other, result];
     const scanned = result.emptyPages.map(i => numbers ? numbers[i - 1] : i);
     const cjk = "Some text is in an older Chinese, Japanese or Korean font that I can't read here, so it's missing.";
     if (!result.plain.trim()) {
@@ -3061,10 +3453,13 @@ function pdfFill(file, numbers) {
     const note = [`Read ${file.name}.`];
     if (scanned.length) note.push(`${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`);
     if (file.missingCmap) note.push(cjk);
+    // The Hindi note comes before the one on headers, so Show them sits by its own sentence
+    const hindiNote = pdfHindiNote(chosen.map(p => p.hindi).filter(Boolean), !!other);
+    if (hindiNote) note.push(hindiNote);
     if (result.repeated) note.push(file.keepRepeats ? 'Headers and page numbers are shown.' : 'Removed headers and page numbers.');
     if (result.tables) note.push('Check tables against the PDF.');
     const first = !droppedPdf || droppedPdf.pages !== file.pages;
-    droppedPdf = { ...file, numbers, repeated: result.repeated, plain: result.plain, markdown: result.markdown };
+    droppedPdf = { ...file, numbers, repeated: result.repeated, plain: result.plain, markdown: result.markdown, other: other && { plain: other.plain, markdown: other.markdown }, fixed };
     document.getElementById('input').value = result.plain;
     pastedHTML = '';
     pastedPlain = result.plain;
@@ -3074,6 +3469,32 @@ function pdfFill(file, numbers) {
         setInputMode('pdf', { automatic: true });
     } else runPipeline();
     return true;
+}
+
+// What the note under the box says about Hindi text in the chosen pages
+function pdfHindiNote(found, rebuilt) {
+    const sum = found.reduce((s, f) => ({ unknown: s.unknown + (f.unknown || 0), other: [...s.other, ...f.other], skipped: [...s.skipped, ...f.skipped] }), { unknown: 0, other: [], skipped: [] });
+    const notes = [];
+    if (rebuilt) {
+        notes.push("Its Hindi text was stored in a broken way, so I rebuilt it from the letter shapes. A few letters may still be wrong, so check names, dates and numbers against the PDF.");
+        if (sum.unknown) notes.push(sum.unknown === 1 ? 'One letter I couldn\'t work out shows as �.' : `${sum.unknown} letters I couldn't work out show as �.`);
+    }
+    const left = [...new Set([...sum.other, ...sum.skipped])];
+    if (left.length) notes.push(`Hindi in the ${left.slice(0, 2).join(' and ')} font${left.length > 1 ? 's' : ''} is exactly as the PDF gave it, because I can't rebuild ${left.length > 1 ? 'those' : 'that font'} reliably yet.`);
+    return notes.join(' ');
+}
+
+// Switch between the rebuilt Hindi and the text exactly as the PDF gave it
+function swapPdfText() {
+    if (!droppedPdf?.other) return;
+    const { plain, markdown } = droppedPdf.other;
+    droppedPdf.other = { plain: droppedPdf.plain, markdown: droppedPdf.markdown };
+    droppedPdf.plain = plain;
+    droppedPdf.markdown = markdown;
+    droppedPdf.fixed = !droppedPdf.fixed;
+    document.getElementById('input').value = plain;
+    pastedPlain = plain;
+    runPipeline();
 }
 
 // "2-5", "1, 3" or "4": page numbers in order, or null if any part is not a page

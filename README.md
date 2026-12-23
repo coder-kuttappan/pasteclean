@@ -47,6 +47,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - Gmail wrapper cruft, and signatures if you ask
 - PDF line breaks and hyphenation artifacts
 - PDF files you open: columns, headings, lists, simple tables, and repeated headers, footers and page numbers, worked out from where each word sits on the page. Pick pages (such as 2-5) on long files
+- Broken Hindi text in PDF files (court orders above all): the old Kruti Dev and DevLys fonts, and Lohit fonts with a broken text map, rebuilt from the letter shapes. The PDF's own text is a click away
 - Marketing email layout tables and tracking pixels
 - Mojibake (UTF-8 decoded as Windows-1252)
 - Zero-width characters, non-breaking spaces, extra whitespace
@@ -67,6 +68,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - [Turndown](https://github.com/mixmark-io/turndown) — HTML to Markdown
 - [turndown-plugin-gfm](https://github.com/mixmark-io/turndown/tree/master/packages/turndown-plugin-gfm) — GFM table support
 - [PDF.js](https://github.com/mozilla/pdf.js) — reads PDF files you open, in the browser; only downloaded when someone opens one
+- [legacy-fonts-to-unicode](https://github.com/osamamumtaz01/legacy-fonts-to-unicode) — turns Kruti Dev keystrokes into Hindi; only downloaded when a PDF needs it
 
 ## License
 
