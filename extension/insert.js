@@ -52,17 +52,30 @@
         return null;
     }
 
-    function insert(editor, result) {
-        const { el, doc, rich } = editor;
+    // Whether the box changed, from a list of changes the browser keeps. This
+    // never looks at what the box says.
+    function watch(el) {
+        const observer = new MutationObserver(() => {});
+        observer.observe(el, { childList: true, characterData: true, subtree: true });
         let changed = false;
-        const seen = () => { changed = true; };
-        el.addEventListener('input', seen, true);
+        return {
+            changed: () => (changed ||= observer.takeRecords().length > 0),
+            stop: () => observer.disconnect(),
+        };
+    }
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+
+    async function insert(editor, result) {
+        const { el, doc, rich } = editor;
+        if (!rich) {
+            // A plain box (a subject line, say): its own undo covers this
+            const before = el.value;
+            doc.execCommand('insertText', false, result.plain);
+            return el.value !== before ? 'text' : null;
+        }
+        const watcher = watch(el);
         try {
-            if (!rich) {
-                doc.execCommand('insertText', false, result.plain);
-                return changed ? 'text' : null;
-            }
-            // First let the editor handle it as a paste, the way it would handle
+            // First let the editor handle it as a paste, the way it handles
             // Ctrl+V, so its own undo and tidying apply
             const data = new DataTransfer();
             data.setData('text/html', result.html);
@@ -72,16 +85,22 @@
             const target = at.nodeType === 1 ? at : at.parentElement;
             const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true });
             target.dispatchEvent(event);
-            if (event.defaultPrevented) return 'paste-event';
-            // Nobody took it: insert it as the browser would, which Ctrl+Z undoes
-            if (doc.execCommand('insertHTML', false, result.html) && changed) return 'insert-html';
-            return null;
+            if (event.defaultPrevented) {
+                // The editor took it. Give it a moment to put the text in.
+                for (let i = 0; i < 10 && !watcher.changed(); i++) await wait(50);
+                if (watcher.changed()) return 'paste-event';
+            }
+            // Nobody took it: insert it the way the browser would, which Ctrl+Z
+            // undoes. (Called from an extension, execCommand can report false
+            // even when it worked, so the change list decides.)
+            doc.execCommand('insertHTML', false, result.html);
+            return watcher.changed() ? 'insert-html' : null;
         } finally {
-            el.removeEventListener('input', seen, true);
+            watcher.stop();
         }
     }
 
-    globalThis.__pasteCleanInsert = (result, destination) => {
+    globalThis.__pasteCleanInsert = async (result, destination) => {
         if (!result?.ok) {
             say(FAILED[result?.reason] || FAILED['clean-failed']);
             return { ok: false, reason: result?.reason || 'clean-failed' };
@@ -89,7 +108,7 @@
         const editor = focusedEditor();
         if (!editor) { say(FAILED['no-editor']); return { ok: false, reason: 'no-editor' }; }
         let how = null;
-        try { how = insert(editor, result); } catch { how = null; }
+        try { how = await insert(editor, result); } catch { how = null; }
         if (!how) { say(FAILED['not-inserted']); return { ok: false, reason: 'not-inserted' }; }
         const from = SOURCE[result.source];
         let note = result.usedPlain ? 'That formatting was beyond saving, so I pasted just the words.'
