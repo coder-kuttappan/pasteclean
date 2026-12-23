@@ -221,6 +221,39 @@ test('numbers and words near the edge of a one-page file are kept', async () => 
     for (const word of ['Civil', 'Apples', '12', '40', '52', '2024']) assert.match(r.input, new RegExp(`\\b${word}\\b`), word);
 });
 
+test('a footer whose number changes but not with the page is kept', async () => {
+    const pages = [500, 900].map(n => ({ texts: [...column(72, 120, ['An invoice line for this page.']), { x: 72, y: 760, text: `Total due: ${n}` }] }));
+    const r = await drop(makePdf(pages));
+    assert.match(r.input, /Total due: 500/);
+    assert.match(r.input, /Total due: 900/);
+});
+
+test('a lone amount at the foot of a one-page file is kept', async () => {
+    const r = await drop(makePdf([{ texts: [...column(72, 120, ['Your bill for this month.']), { x: 72, y: 740, text: 'Amount payable' }, { x: 72, y: 760, text: '750' }] }]));
+    assert.match(r.input, /Amount payable/);
+    assert.match(r.input, /\b750\b/);
+});
+
+test('removed headers and page numbers are named, and can be shown in place and removed again', async () => {
+    const pages = [1, 2, 3].map(n => ({ texts: [
+        { x: 72, y: 40, size: 9, text: 'Acme Ltd Quarterly Update' },
+        ...column(72, 120, [`Body text on page ${n} that says something useful.`]),
+        { x: 300, y: 760, size: 9, text: `Page ${n} of 3` },
+    ] }));
+    const r = await drop(makePdf(pages), 'acme.pdf');
+    const removed = 'Body text on page 1 that says something useful.\n\nBody text on page 2 that says something useful.\n\nBody text on page 3 that says something useful.';
+    assert.equal(r.input, removed);
+    assert.equal(r.status, 'Read acme.pdf. Removed headers and page numbers.');
+    await page.getByRole('button', { name: 'Show them' }).click();
+    const whole = [1, 2, 3].map(n => `Acme Ltd Quarterly Update\n\nBody text on page ${n} that says something useful.\n\nPage ${n} of 3`).join('\n\n');
+    assert.equal(await page.locator('#input').inputValue(), whole);
+    assert.match(await page.evaluate(() => intermediateMarkdown), /^Acme Ltd Quarterly Update\n\nBody text on page 1/);
+    assert.equal(await page.locator('#pdf-status').innerText(), 'Read acme.pdf. Headers and page numbers are shown.');
+    await page.getByRole('button', { name: 'Remove them again' }).click();
+    assert.equal(await page.locator('#input').inputValue(), removed);
+    assert.ok(await page.getByRole('button', { name: 'Show them' }).isVisible());
+});
+
 test('a lone page number at the foot of each page is still removed', async () => {
     const pages = [1, 2, 3].map(n => ({ texts: [...column(72, 120, [`Body text on page ${n}.`]), { x: 300, y: 760, size: 9, text: String(n + 6) }] }));
     const r = await drop(makePdf(pages));

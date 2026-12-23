@@ -90,7 +90,7 @@
         .text-btn:hover { text-decoration-thickness: 3px; }
         #change-source { display: none; }
         #pdf-line { flex-basis: 100%; font-weight: 600; }
-        #pdf-cancel { margin-left: 12px; }
+        #pdf-cancel, #pdf-repeats { margin-left: 12px; }
         .under #pdf-pages { width: 7em; height: 32px; padding: 0 6px; font-weight: 400; background: var(--panel); border: 2px solid var(--line); border-radius: 0; }
         .from.dropping .field { outline: 4px dashed var(--line); outline-offset: -10px; background: var(--hover); }
 
@@ -242,7 +242,7 @@
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
                 <label id="pdf-pages-wrap" class="hidden">Pages <input id="pdf-pages" type="text" inputmode="numeric" placeholder="all" autocomplete="off" spellcheck="false"> <span id="pdf-pages-count"></span></label>
-                <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button></span>
+                <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button><button class="text-btn" id="pdf-repeats" hidden onclick="pdfToggleRepeats()">Show them</button></span>
             </div>
             <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
             <div class="foot">
@@ -2433,7 +2433,7 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
                 const [a, b, c, d, x, y] = lib.Util.transform(view.transform, it.transform);
                 items.push({ str: it.str, x, y, a, b, c, d, w: it.width, rtl: it.dir === 'rtl' });
             }
-            pages.push({ width: view.width, height: view.height, items });
+            pages.push({ width: view.width, height: view.height, items, number: n });
             page.cleanup();
         }
         pages.missingCmap = missingCmap;
@@ -2595,37 +2595,61 @@ function pdfPageLines(page) {
 }
 
 // Headers, footers and page numbers: lines near the top or bottom edge that
-// repeat on many pages, digits aside, or that are only a page number
-function pdfDropRepeats(pages) {
+// repeat on many pages, or page numbers. A line whose numbers change from page
+// to page counts only when they run in step with the pages, so a "Total due"
+// footer or an amount at the foot stays. Every line this marks is counted, so
+// the app can say what it removed and put it back (`keep` leaves them in)
+function pdfDropRepeats(pages, keep = false) {
     const key = l => l.text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ');
     const inEdge = (l, p) => l.top < p.height * 0.12 || l.bottom > p.height * 0.88;
-    // "Page 3", "3 of 10", "- 3 -" always count. A bare number or roman
-    // numeral counts only when it's alone on its line and could be a page
-    // (not a year or an amount), so table cells and words like "Civil" stay
     const roman = '(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})';
-    const isPageNumber = t => new RegExp(`^page\\s*(?:#|${roman})(?:\\s*(?:of|\\/)\\s*#)?$|^(?:#|${roman})\\s*(?:of|\\/)\\s*#$`, 'i').test(t)
-        || /^[-–—]\s*#\s*[-–—]$/.test(t);
-    const isBareNumber = (l, p) => new RegExp(`^(?:\\d{1,3}|${roman})$`, 'i').test(l.text.trim())
-        && !p.lines.some(o => o !== l && Math.abs(o.y - l.y) < 0.6 * Math.max(o.size, l.size));
-    const seen = new Map();
-    pages.forEach((p, i) => p.lines.forEach(l => {
-        if (!inEdge(l, p)) return;
-        const k = key(l);
-        if (!seen.has(k)) seen.set(k, new Set());
-        seen.get(k).add(i);
-    }));
+    const romanValue = t => [...t.toLowerCase()].reduce((sum, ch, i, all) => {
+        const v = { i: 1, v: 5, x: 10, l: 50, c: 100 }[ch], next = { i: 1, v: 5, x: 10, l: 50, c: 100 }[all[i + 1]] || 0;
+        return sum + (v < next ? -v : v);
+    }, 0);
+    const numbersIn = l => (l.text.match(/\d+/g) || []).map(Number);
+    const alone = (l, p) => !p.lines.some(o => o !== l && Math.abs(o.y - l.y) < 0.6 * Math.max(o.size, l.size));
+    // "Page 3" and "- 3 -" always count
+    const saysPage = t => new RegExp(`^page\\s*(?:#|${roman})(?:\\s*(?:of|\\/)\\s*#)?$`, 'i').test(t) || /^[-–—]\s*#\s*[-–—]$/.test(t);
+    // Every number in the line either stays the same or goes up with the page
+    const inStep = found => {
+        if (found.length < 2) return false;
+        const n = found[0].values.length;
+        if (found.some(f => f.values.length !== n)) return false;
+        for (let j = 0; j < n; j++) {
+            const same = found.every(f => f.values[j] === found[0].values[j]);
+            const step = found.every(f => f.values[j] - f.number === found[0].values[j] - found[0].number);
+            if (!same && !step) return false;
+        }
+        return true;
+    };
     const need = Math.max(2, Math.ceil(pages.length * 0.3));
-    let dropped = 0;
-    pages.forEach(p => {
-        p.lines = p.lines.filter(l => {
-            if (!inEdge(l, p)) return true;
-            const k = key(l);
-            const drop = isPageNumber(k) || isBareNumber(l, p) || (pages.length >= 2 && seen.get(k).size >= need && k.length < 120 && k !== '#');
-            if (drop) dropped++;
-            return !drop;
-        });
-    });
-    return dropped;
+    const groups = new Map(), bare = [];
+    pages.forEach(p => p.lines.forEach(l => {
+        if (!inEdge(l, p)) return;
+        const t = l.text.trim();
+        if (new RegExp(`^(?:\\d{1,4}|${roman})$`, 'i').test(t)) {
+            if (alone(l, p)) bare.push({ l, value: /\d/.test(t) ? +t : romanValue(t), number: p.number, top: l.top < p.height / 2 });
+            return;
+        }
+        const k = key(l);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push({ l, values: numbersIn(l), number: p.number, page: p });
+    }));
+    const marked = new Set();
+    for (const [k, found] of groups) {
+        const onPages = new Set(found.map(f => f.page)).size;
+        if (saysPage(k) || (pages.length >= 2 && onPages >= need && k.length < 120 && inStep(found))) found.forEach(f => marked.add(f.l));
+    }
+    // Bare numbers: the ones, top or bottom, whose value minus the page number is the most common
+    for (const top of [true, false]) {
+        const counts = new Map();
+        bare.filter(b => b.top === top).forEach(b => counts.set(b.value - b.number, (counts.get(b.value - b.number) || 0) + 1));
+        const [offset, count] = [...counts].sort((a, b) => b[1] - a[1])[0] || [];
+        if (count >= need && pages.length >= 2) bare.filter(b => b.top === top && b.value - b.number === offset).forEach(b => marked.add(b.l));
+    }
+    if (!keep) pages.forEach(p => { p.lines = p.lines.filter(l => !marked.has(l)); });
+    return marked.size;
 }
 
 // Simple tables: three or more rows of short pieces lined up in columns
@@ -2846,9 +2870,9 @@ function pdfJoinLines(lines) {
 }
 
 // The whole file, as Markdown for the cleaner and as plain text for the box
-function pdfToText(pages) {
-    const laid = pages.map(pdfPageLines);
-    const repeated = pdfDropRepeats(laid);
+function pdfToText(pages, { keepRepeats = false } = {}) {
+    const laid = pages.map((p, i) => ({ ...pdfPageLines(p), number: p.number ?? i + 1 }));
+    const repeated = pdfDropRepeats(laid, keepRepeats);
     // The size most of the text is set in
     const sizes = new Map();
     laid.forEach(p => p.lines.forEach(l => { const s = Math.round(l.size * 2) / 2; sizes.set(s, (sizes.get(s) || 0) + l.text.length); }));
@@ -2952,6 +2976,15 @@ function setPdfNote(text) {
     document.getElementById('pdf-status').textContent = text;
     document.getElementById('pdf-line').hidden = !text;
     document.getElementById('pdf-cancel').hidden = !pdfReading;
+    const repeats = document.getElementById('pdf-repeats');
+    repeats.hidden = !(text && !pdfReading && droppedPdf?.repeated);
+    repeats.textContent = droppedPdf?.keepRepeats ? 'Remove them again' : 'Show them';
+}
+
+// Put removed headers, footers and page numbers back in place, or take them out again
+function pdfToggleRepeats() {
+    if (!droppedPdf) return;
+    pdfFill({ ...droppedPdf, keepRepeats: !droppedPdf.keepRepeats }, droppedPdf.numbers);
 }
 
 // Stop reading a file. Quietly when the person has moved on (typed, pasted,
@@ -3008,7 +3041,7 @@ async function openPdf(file) {
 // when they have no text, leaving the box as it was
 function pdfFill(file, numbers) {
     const chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
-    const result = pdfToText(chosen);
+    const result = pdfToText(chosen, { keepRepeats: !!file.keepRepeats });
     const scanned = result.emptyPages.map(i => numbers ? numbers[i - 1] : i);
     const cjk = "Some text is in an older Chinese, Japanese or Korean font that I can't read here, so it's missing.";
     if (!result.plain.trim()) {
@@ -3028,9 +3061,10 @@ function pdfFill(file, numbers) {
     const note = [`Read ${file.name}.`];
     if (scanned.length) note.push(`${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`);
     if (file.missingCmap) note.push(cjk);
+    if (result.repeated) note.push(file.keepRepeats ? 'Headers and page numbers are shown.' : 'Removed headers and page numbers.');
     if (result.tables) note.push('Check tables against the PDF.');
     const first = !droppedPdf || droppedPdf.pages !== file.pages;
-    droppedPdf = { ...file, plain: result.plain, markdown: result.markdown };
+    droppedPdf = { ...file, numbers, repeated: result.repeated, plain: result.plain, markdown: result.markdown };
     document.getElementById('input').value = result.plain;
     pastedHTML = '';
     pastedPlain = result.plain;
