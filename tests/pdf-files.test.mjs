@@ -464,3 +464,255 @@ test('two short lines in two columns of words are not turned into a table', asyn
     const r = await drop(makePdf([{ texts: [...row(300, 'Our office', 'Your details'), ...row(316, 'Main Road', 'Name and date')] }]));
     assert.doesNotMatch(r.markdown, /\|/);
 });
+
+// The pages of the PDF, shown in the left box
+const ink = () => page.evaluate(() => [...document.querySelectorAll('#pdf-view canvas')].map(c =>
+    c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 4 === 0 && v < 100).length));
+const drawn = () => page.waitForSelector('#pdf-view canvas');
+const onePage = text => makePdf([{ texts: column(72, 100, [text]) }]);
+const pasteOn = (selector, text) => page.evaluate(([selector, text]) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, [selector, text]);
+
+test('the left box shows the PDF page itself, with nothing blocked or fetched elsewhere', async () => {
+    await page.evaluate(() => { window.blocked = []; document.addEventListener('securitypolicyviolation', e => blocked.push(e.violatedDirective)); });
+    await drop(onePage('Words drawn on the page.'));
+    await drawn();
+    assert.ok((await ink())[0] > 50);
+    assert.equal(await page.locator('#input').isVisible(), false);
+    assert.equal(await page.getByRole('button', { name: 'Whole document' }).getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await page.evaluate(() => blocked), []);
+    assert.deepEqual(requests.filter(u => !u.startsWith(base) && !u.startsWith('data:')), []);
+});
+
+test('pasting over the pages replaces the file, and Clear removes them', async () => {
+    await drop(onePage('From the file.'));
+    await drawn();
+    await pasteOn('#pdf-view', 'something new');
+    await page.waitForFunction(() => intermediateMarkdown.includes('something new'));
+    assert.equal(await page.locator('#input').inputValue(), 'something new');
+    assert.equal(await page.locator('#pdf-switch').isVisible(), false);
+    assert.equal(await page.locator('#pdf-view canvas').count(), 0);
+    await drop(onePage('Again.'));
+    await drawn();
+    await page.evaluate(() => clearAll());
+    assert.equal(await page.locator('#pdf-switch').isVisible(), false);
+    assert.equal(await page.locator('#pdf-view').isVisible(), false);
+    assert.equal(await page.locator('#input').isVisible(), true);
+});
+
+test('a second file replaces the pages of the first', async () => {
+    await drop(makePdf([{ texts: column(72, 100, ['One.']) }, { texts: column(72, 100, ['Two.']) }]), 'a.pdf');
+    await drop(onePage('Only this.'), 'b.pdf');
+    await drawn();
+    assert.equal(await page.locator('#pdf-view .pdf-page').count(), 1);
+});
+
+test('a long PDF draws only the pages near the screen, and follows the page picker', async () => {
+    await drop(makePdf(Array.from({ length: 30 }, (_, i) => ({ texts: column(72, 300, [`Words on sheet ${'abcdefghij'[i % 10]}${i}.`]) }))));
+    await drawn();
+    assert.equal(await page.locator('#pdf-view .pdf-page').count(), 30);
+    await page.waitForTimeout(500);
+    assert.ok(await page.locator('#pdf-view canvas').count() < 6);
+    await page.locator('#pdf-pages').fill('7-8');
+    assert.deepEqual(await page.locator('#pdf-view .pdf-page').evaluateAll(all => all.map(e => e.ariaLabel)), ['Page 7', 'Page 8']);
+    await drawn();
+});
+
+test('on a phone the pages get a usable height', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await drop(onePage('Small screen.'));
+    await drawn();
+    assert.ok((await page.locator('#pdf-view').boundingBox()).height >= 300);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('a scan opened after another file does not keep that file\'s text', async () => {
+    await drop(onePage('Words from the first file.'));
+    const r = await drop(makePdf([{ drawing: true }]), 'scan.pdf');
+    assert.match(r.status, /most likely a scan/);
+    assert.equal(r.input, '');
+    await drawn();
+    assert.equal(await page.locator('#pdf-status').isVisible(), true);
+    assert.equal(await page.locator('#btn-copy').isDisabled(), true);
+    assert.doesNotMatch(await page.locator('body').innerText(), /first file/);
+});
+
+test('a broken file opened after a good one still says why', async () => {
+    await drop(onePage('Still here.'));
+    const r = await drop(Buffer.from('%PDF-1.4 not really'), 'bad.pdf');
+    assert.match(r.status, /couldn't read this PDF/);
+    assert.equal(await page.locator('#pdf-status').isVisible(), true);
+});
+
+// Selecting areas. Drags from one point of a page to another, in PDF points
+const drag = async ([x0, y0], [x1, y1], n = 0) => {
+    const el = page.locator('#pdf-view .pdf-page').nth(n);
+    await el.evaluate((e, y) => { const v = document.getElementById('pdf-view'); v.scrollTop = e.offsetTop - v.offsetTop + y * e.clientHeight / 792 - 40; }, y0);
+    const r = await el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left + e.clientLeft, y: b.top + e.clientTop, k: e.clientWidth / 612 }; });
+    await page.mouse.move(r.x + x0 * r.k, r.y + y0 * r.k);
+    await page.mouse.down();
+    await page.mouse.move(r.x + x1 * r.k, r.y + y1 * r.k, { steps: 4 });
+    await page.mouse.up();
+};
+const boxed = () => makePdf([
+    { texts: [...column(72, 100, ['Top paragraph here.']), ...column(72, 200, ['Lower paragraph here.'])] },
+    { texts: column(72, 100, ['Second page words.']) },
+]);
+const state = () => page.evaluate(() => ({ input: document.getElementById('input').value, md: intermediateMarkdown,
+    status: document.getElementById('pdf-status').textContent }));
+const select = async () => { await drawn(); await page.getByRole('button', { name: 'Select area' }).click(); };
+
+test('a box keeps only what is inside it, and more boxes add to it in page order', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 180], [400, 215]);
+    assert.equal((await state()).input, 'Lower paragraph here.');
+    assert.match((await state()).status, /^Showing only the selected area of /);
+    await drag([50, 80], [400, 120]);
+    assert.equal((await state()).input, 'Top paragraph here.\n\nLower paragraph here.');
+    assert.equal(await page.locator('.pdf-area').count(), 2);
+    assert.equal(await page.locator('#pdf-pages').isVisible(), false);
+});
+
+test('a box can be removed, and Use whole document brings everything back', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 80], [400, 120]);
+    await drag([50, 180], [400, 215]);
+    await page.getByRole('button', { name: 'Remove this area on page 1' }).first().click();
+    assert.equal((await state()).input, 'Lower paragraph here.');
+    await page.getByRole('button', { name: 'Whole document' }).click();
+    assert.match((await state()).input, /Top paragraph[\s\S]*Lower paragraph[\s\S]*Second page/);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+});
+
+test('without Select area a drag does nothing, and an empty box is left out', async () => {
+    await drop(boxed());
+    await drawn();
+    await drag([50, 180], [400, 215]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    await select();
+    await drag([50, 400], [400, 500]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.match((await state()).status, /no text I can read inside that box/);
+    assert.match((await state()).input, /Top paragraph/);
+});
+
+test('a box around a table gives just that table', async () => {
+    const rows = [['Item', 'Qty'], ['Pens', '4'], ['Paper', '2']];
+    await drop(makePdf([{ texts: [...column(72, 100, ['Words above the table.']),
+        ...rows.flatMap((r, i) => r.map((text, k) => ({ x: 72 + k * 200, y: 200 + i * 18, text })))] }]));
+    await select();
+    await drag([50, 180], [400, 250]);
+    const { md } = await state();
+    assert.match(md, /\| Pens \| 4 \|/);
+    assert.doesNotMatch(md, /above/);
+});
+
+test('Whole document and Select area switch back and forth without losing boxes', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 80], [400, 120]);
+    await page.getByRole('button', { name: 'Whole document' }).click();
+    assert.match((await state()).input, /Second page/);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    await page.getByRole('button', { name: 'Select area' }).click();
+    assert.equal((await state()).input, 'Top paragraph here.');
+    assert.equal(await page.locator('.pdf-area').count(), 1);
+    await drop(onePage('Fresh file.'));
+    await drawn();
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Whole document' }).getAttribute('aria-pressed'), 'true');
+});
+
+test('a bigger box replaces the box inside it', async () => {
+    await drop(boxed());
+    await select();
+    await drag([60, 85], [300, 115]);
+    await drag([40, 60], [500, 230]);
+    assert.equal(await page.locator('.pdf-area').count(), 1);
+    assert.equal((await state()).input.match(/Top paragraph/g).length, 1);
+});
+
+// Expanding one side to fill the window
+for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    test(`Expand shows the page and the cleaned text large, at ${size.width}px`, async () => {
+        await page.setViewportSize(size);
+        await drop(boxed());
+        await drawn();
+        const small = (await page.locator('#pdf-view').boundingBox());
+        await page.locator('#expand-from').click();
+        const big = await page.locator('#pdf-view').boundingBox();
+        assert.ok(big.height > small.height * 1.3 && big.height > size.height * 0.5, JSON.stringify([small, big]));
+        await drawn();
+        // Boxes work at the large size
+        await page.getByRole('button', { name: 'Select area' }).click();
+        await drag([50, 180], [400, 215]);
+        assert.equal((await state()).input, 'Lower paragraph here.');
+        await page.getByRole('button', { name: 'Cleaned', exact: true }).click();
+        assert.ok((await page.locator('.side.to .field').boundingBox()).height > size.height * 0.4);
+        assert.ok(await page.locator('#expand-copy').isVisible());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#expand-bar').isVisible(), false);
+        assert.equal(await page.locator('.pdf-area').count(), 1);
+    });
+}
+
+test('Clear closes an expanded view, and there is no Expand on an empty screen', async () => {
+    assert.equal(await page.locator('.expand-btn:visible').count(), 0);
+    await drop(onePage('Something.'));
+    await page.locator('#expand-to').click();
+    await page.evaluate(() => clearAll());
+    assert.equal(await page.locator('#expand-bar').isVisible(), false);
+});
+
+test('closing an expanded view stays on the same page', async () => {
+    await drop(makePdf(Array.from({ length: 8 }, (_, i) => ({ texts: column(72, 300, [`Sheet ${'abcdefgh'[i]} words.`]) }))));
+    await drawn();
+    const onScreen = () => page.evaluate(() => {
+        const v = document.getElementById('pdf-view');
+        const top = v.getBoundingClientRect().top + 30;
+        return [...v.children].find(e => e.getBoundingClientRect().bottom > top).ariaLabel;
+    });
+    const goTo = n => page.evaluate(n => { const v = document.getElementById('pdf-view'); v.scrollTop = v.children[n].offsetTop - v.offsetTop; }, n);
+    await page.locator('#expand-from').click();
+    await goTo(4);
+    assert.equal(await onScreen(), 'Page 5');
+    await page.keyboard.press('Escape');
+    assert.equal(await onScreen(), 'Page 5');
+});
+
+test('a box holding only a sideways watermark is not kept', async () => {
+    await drop(makePdf([{ texts: [...column(72, 100, ['Real words.']), { x: 500, y: 600, text: 'DRAFT', angle: Math.PI / 2 }] }]));
+    await select();
+    await drag([470, 530], [540, 620]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.equal(await page.evaluate(() => viewer.areas.length), 0);
+    assert.equal((await state()).input, 'Real words.');
+});
+
+test('the page picker is away while selecting areas', async () => {
+    await drop(boxed());
+    await select();
+    assert.equal(await page.locator('#pdf-pages').isVisible(), false);
+    await page.getByRole('button', { name: 'Whole document' }).click();
+    assert.equal(await page.locator('#pdf-pages').isVisible(), true);
+});
+
+test('the corner button sits on the box and shrinks it again', async () => {
+    await drop(onePage('Corner.'));
+    for (const side of ['from', 'to']) {
+        const button = page.locator(`#expand-${side}`);
+        const box = await page.locator(`.side.${side} .field`).boundingBox();
+        const at = await button.boundingBox();
+        assert.ok(at.y - box.y < 16 && box.x + box.width - (at.x + at.width) < 30, side);
+        await button.click();
+        assert.equal(await button.getAttribute('aria-label'), 'Make smaller');
+        await button.click();
+        assert.equal(await page.locator('#expand-bar').isVisible(), false);
+    }
+});

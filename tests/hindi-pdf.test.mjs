@@ -133,7 +133,7 @@ test("the PDF's own text is a click away, and back", async () => {
 
 test('editing the text takes the switch away', async () => {
     await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }]));
-    await page.fill('#input', 'something else');
+    await page.evaluate(() => { document.getElementById('input').value = 'something else'; });
     await page.dispatchEvent('#input', 'input');
     const hidden = await page.evaluate(() => document.getElementById('pdf-hindi').classList.contains('hidden'));
     assert.equal(hidden, true);
@@ -244,4 +244,21 @@ test('if the Hindi repair cannot load, the app says so', async () => {
     await context.route(/hindi-lohit-shapes|krutidev/, r => r.abort());
     const r = await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }]));
     assert.match(r.status, /Hindi repair hasn't loaded/);
+});
+
+test('a box around rebuilt Hindi finds it, and can swap to the PDF\'s own text', async () => {
+    await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }]));
+    await page.waitForSelector('#pdf-view canvas');
+    await page.click('#pdf-select');
+    const r = await page.locator('#pdf-view .pdf-page').boundingBox();
+    await page.mouse.move(r.x + 4, r.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width - 8, r.y + r.width * 0.4, { steps: 4 });
+    await page.mouse.up();
+    const input = () => page.locator('#input').inputValue();
+    assert.match(await page.locator('#pdf-status').textContent(), /^Showing only the selected area/);
+    assert.match(await input(), /विधि न्यायालय/);
+    await page.click('#pdf-hindi');
+    assert.doesNotMatch(await input(), /विधि न्यायालय/);
+    assert.ok((await input()).length > 0);
 });
