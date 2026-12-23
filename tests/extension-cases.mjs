@@ -41,3 +41,48 @@ export const COPIED = [
     { name: 'Word document with a heading and bold', html: mso(`<h1 class=MsoHeading1>Project update<o:p></o:p></h1>` + P('The budget is <b>₹4,50,000</b> for Q3.')),
         plain: 'Project update\n\nThe budget is ₹4,50,000 for Q3.', words: ['Project update', 'The budget is', '₹4,50,000', 'for Q3.'] },
 ];
+
+// Pretend email editors for the extension tests and tools/extension/shortcut-check.mjs
+// Gmail's compose box is a plain editable div that lets the browser handle a
+// paste; a reply carries the earlier message in a gmail_quote block below.
+export const GMAIL = `<!doctype html><meta charset=utf-8><title>Compose</title>
+<div class="Am aiL Al editable LW-avf" id="editor" contenteditable="true" role="textbox" aria-label="Message Body" tabindex="1"><div>Hi Asha,</div><div><br></div><div>Thanks for the update on the hall booking.</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, 21 Dec 2026 at 10:02, Asha Test &lt;asha@example.com&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div>The hall is booked for 14 March.</div></blockquote></div></div>
+<input id="subject" placeholder="Subject"><button id="send">Send</button>`;
+
+// Outlook on the web's editor (Rooster) handles every paste itself: it stops
+// the browser, inserts the HTML through its own code, and keeps its own undo
+// history, which Ctrl+Z goes back through.
+export const OUTLOOK = `<!doctype html><meta charset=utf-8><title>Outlook</title>
+<div id="editor" contenteditable="true" role="textbox" aria-label="Message body" class="elementToProof"><div class="elementToProof" style="font-family:Aptos,sans-serif;font-size:12pt">Hello Ravi,</div><div class="elementToProof" style="font-family:Aptos,sans-serif;font-size:12pt">Here are the numbers you asked for.</div><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>From:</b> Ravi Test<br><b>Sent:</b> Monday, 21 December 2026 09:00</div><div>Can you send the numbers?</div></div>
+<script>
+const editor = document.getElementById('editor');
+const undoStack = [];
+editor.addEventListener('paste', e => {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html');
+    const text = e.clipboardData.getData('text/plain');
+    undoStack.push(editor.innerHTML);
+    const range = getSelection().getRangeAt(0);
+    range.deleteContents();
+    const t = document.createElement('template');
+    if (html) t.innerHTML = html; else t.content.append(text);
+    // Rooster tidies a paste a little; this stands in for that
+    t.content.querySelectorAll('[style]').forEach(el => el.style.removeProperty('line-height'));
+    const last = t.content.lastChild;
+    range.insertNode(t.content);
+    if (last) { range.setStartAfter(last); range.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(range); }
+    window.pastes = (window.pastes || 0) + 1;
+});
+editor.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undoStack.length) { e.preventDefault(); editor.innerHTML = undoStack.pop(); }
+});
+</script>`;
+
+// A page to copy from: whatever the test sets goes on the clipboard on Ctrl+C,
+// just as an email client puts it there, scripts and all
+export const SOURCE = `<!doctype html><meta charset=utf-8><textarea id="box"></textarea><div id="html" contenteditable></div>
+<script>
+document.addEventListener('copy', e => { e.preventDefault(); e.clipboardData.setData('text/html', window.H || ''); e.clipboardData.setData('text/plain', window.T || ''); });
+document.getElementById('html').addEventListener('paste', e => { e.preventDefault(); window.pasted = { html: e.clipboardData.getData('text/html'), plain: e.clipboardData.getData('text/plain') }; });
+</script>`;
+
