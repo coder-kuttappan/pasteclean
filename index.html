@@ -89,6 +89,8 @@
         .text-btn { background: none; border: 0; padding: 4px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
         .text-btn:hover { text-decoration-thickness: 3px; }
         #change-source { display: none; }
+        #pdf-status { flex-basis: 100%; font-weight: 600; }
+        .from.dropping .field { outline: 4px dashed var(--line); outline-offset: -10px; background: var(--hover); }
 
         .field { border-top: 2px solid var(--line); height: clamp(260px, calc(100vh - 420px), 620px); display: flex; }
         .field textarea, .field #output-html-wrap { width: 100%; height: 100%; }
@@ -235,6 +237,9 @@
                     <button class="text-btn" onclick="acceptSuggestion()" id="suggestion-accept">Switch</button>
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
+                <span id="pdf-drop" class="hidden">Have the PDF file? Drop it on the box, or <button class="text-btn" onclick="document.getElementById('pdf-file').click()">choose it</button>.</span>
+                <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
+                <span id="pdf-status" role="status" hidden></span>
             </div>
             <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
             <div class="foot">
@@ -503,6 +508,14 @@ function updateBench() {
     show('opt-signature', currentInputMode === 'gmail');
     show('opt-names', currentInputMode === 'whatsapp');
     show('opt-times', currentInputMode === 'whatsapp');
+    show('pdf-drop', currentInputMode === 'pdf' && !filled);
+    const status = document.getElementById('pdf-status');
+    if (droppedPdf && document.getElementById('input').value !== droppedPdf.plain) droppedPdf = null;
+    if (!droppedPdf && filled) pdfNote = '';
+    status.textContent = pdfNote;
+    status.hidden = !pdfNote;
+    document.getElementById('input').placeholder = currentInputMode === 'pdf'
+        ? 'Paste text from a PDF here, or drop the PDF file...' : 'Paste your text here...';
 
     const line = document.getElementById('source-line');
     const label = document.createElement('b');
@@ -2178,7 +2191,10 @@ function runPipeline() {
                 : normalizePlain(plain);
             break;
         case 'pdf':
-            if (pastedHTML && hasSignificantHtml(pastedHTML)) {
+            if (droppedPdf && plain === droppedPdf.plain) {
+                // A dropped file, laid out from its positions and sizes
+                intermediateMarkdown = normalizeGeneral(droppedPdf.markdown);
+            } else if (pastedHTML && hasSignificantHtml(pastedHTML)) {
                 // Browser PDF viewers sometimes produce structured HTML — use it
                 const cleaned = cleanEmailHtml(pastedHTML);
                 const md = htmlToMarkdown(cleaned);
@@ -2214,7 +2230,7 @@ function runPipeline() {
 
     // Auto-detect: always run on paste, suggest if detected source differs
     // from current input mode (not just when in General mode)
-    if (!suggestionDismissed) {
+    if (!suggestionDismissed && !(droppedPdf && plain === droppedPdf.plain)) {
         const detected = detectSource(pastedHTML, plain);
         if (detected && detected !== currentInputMode) {
             showSuggestionBanner(detected);
@@ -2322,6 +2338,8 @@ function copyLabel() {
 
 function clearAll() {
     document.getElementById('input').value = '';
+    droppedPdf = null;
+    pdfNote = '';
     pastedHTML = '';
     pastedPlain = '';
     intermediateMarkdown = '';
@@ -2332,6 +2350,624 @@ function clearAll() {
     hideSuggestionBanner();
     runPipeline();
 }
+
+// ============================================================================
+// PDF FILES: a dropped PDF still has each word's position and size, which a
+// copy has already thrown away. PDF.js reads them here, in this tab, and is
+// only fetched (from this site) the first time someone drops a PDF.
+// ============================================================================
+
+const PDFJS_DIR = 'lib/pdfjs-6.5.438/';
+let pdfjsReady = null;
+let droppedPdf = null; // { name, plain, markdown, note } while its text is in the box
+let pdfNote = '';      // what the app says about the last PDF, shown under the box
+let pdfTimeLimit = 90000; // ms before giving up on a file
+
+function loadPdfjs() {
+    pdfjsReady ??= import(`./${PDFJS_DIR}pdf.min.mjs`).then(lib => {
+        lib.GlobalWorkerOptions.workerSrc = new URL(PDFJS_DIR + 'pdf.worker.min.mjs', location.href).href;
+        return lib;
+    }).catch(e => { pdfjsReady = null; throw e; });
+    return pdfjsReady;
+}
+
+// Every piece of text on every page, with its place on the page (top-left
+// origin, in points) and its size. Nothing else in the file is used.
+async function readPdfPages(data, onPage, limitMs = pdfTimeLimit) {
+    const lib = await loadPdfjs();
+    // Character maps for older Chinese, Japanese and Korean fonts come from
+    // this site too, and only when a file needs them
+    const task = lib.getDocument({
+        data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false,
+        cMapUrl: new URL(PDFJS_DIR + 'cmaps/', location.href).href, cMapPacked: true, useWorkerFetch: true,
+    });
+    const read = async () => {
+        const doc = await task.promise;
+        const pages = [];
+        for (let n = 1; n <= doc.numPages; n++) {
+            onPage?.(n, doc.numPages);
+            const page = await doc.getPage(n);
+            const view = page.getViewport({ scale: 1 });
+            const content = await page.getTextContent();
+            const items = [];
+            for (const it of content.items) {
+                if (!it.str || !it.str.trim()) continue;
+                // Some PDFs fake bold by drawing every letter twice: "HHeeaatt"
+                const solid = it.str.replace(/\s+/g, '');
+                if (solid.length >= 6 && solid.length % 2 === 0 && [...solid].every((ch, i) => i % 2 || ch === solid[i + 1])) {
+                    it.str = it.str.split(/(\s+)/).map(w => /\s/.test(w) ? w : w.replace(/(.)\1/gu, '$1')).join('');
+                }
+                const [a, b, c, d, x, y] = lib.Util.transform(view.transform, it.transform);
+                items.push({ str: it.str, x, y, a, b, c, d, w: it.width, rtl: it.dir === 'rtl' });
+            }
+            pages.push({ width: view.width, height: view.height, items });
+            page.cleanup();
+        }
+        return pages;
+    };
+    // A broken file can keep PDF.js busy for ever: give up after a while
+    let timer;
+    const tooSlow = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('too slow'), { name: 'TooSlow' })), limitMs); });
+    try {
+        return await Promise.race([read(), tooSlow]);
+    } finally {
+        clearTimeout(timer);
+        task.destroy();
+    }
+}
+
+const PDF_BULLET = /^(?:[•●▪■◦○‣∙·►▸➢➤✓✔❖◆♦\-–—*]|[\uE000-\uF8FF])$/;
+const PDF_NUMBER = /^\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]$/;
+const PDF_MARKER = /^((?:[•●▪■◦○‣∙·►▸➢➤✓✔❖◆♦*]|[\uE000-\uF8FF])|[-–—](?=\s)|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)](?=\s))\s*/;
+// Chinese and Japanese, written without spaces between words (Korean uses spaces)
+const CJK = /[\u3000-\u9fff\uff00-\uffef]/;
+// Letters spread out one by one: "专 业 化 发 展"
+const CJK_SPREAD = /(?:[\u3000-\u9fff\uff00-\uffef] ){2,}[\u3000-\u9fff\uff00-\uffef]/g;
+
+// Turn one page's pieces of text into lines, each a run of text on one
+// baseline with no wide gap in it. A wide gap starts a new piece of the line,
+// so columns and table cells stay apart.
+function pdfPageLines(page) {
+    // Text drawn sideways (a whole landscape table, or a watermark) is turned
+    // upright first; text at any other angle than most of the page is dropped
+    const angleOf = it => Math.round(Math.atan2(it.b, it.a) / (Math.PI / 2)) & 3;
+    const weight = [0, 0, 0, 0];
+    page.items.forEach(it => { weight[angleOf(it)] += it.str.length; });
+    const turn = weight.indexOf(Math.max(...weight));
+    const exact = it => Math.abs(Math.atan2(it.b, it.a) - [0, Math.PI / 2, Math.PI, -Math.PI / 2][turn]) % (2 * Math.PI) < 0.05;
+    const upright = ({ x, y }) => [[x, y], [y, page.width - x], [page.width - x, page.height - y], [page.height - y, x]][turn];
+    // Text placed off the page is never seen, so it's left out
+    const onPage = it => it.x > -page.width && it.x < 2 * page.width && it.y > -page.height && it.y < 2 * page.height && Math.abs(it.w) < 4 * Math.max(page.width, page.height);
+    const items = page.items.filter(it => onPage(it) && angleOf(it) === turn && exact(it)).map(it => {
+        const [x, y] = upright(it);
+        return { str: it.str, x, y, w: it.w, size: Math.hypot(it.c, it.d) || Math.hypot(it.a, it.b), rtl: it.rtl };
+    }).filter(it => it.size > 0.5);
+    const pageHeight = turn % 2 ? page.width : page.height;
+
+    // Rows: pieces on the same baseline
+    items.sort((p, q) => p.y - q.y || p.x - q.x);
+    const rows = [];
+    for (const it of items) {
+        let row = null;
+        for (let k = rows.length - 1; k >= 0 && k >= rows.length - 6; k--) {
+            if (Math.abs(rows[k].y - it.y) <= 0.4 * Math.min(rows[k].size, it.size)) { row = rows[k]; break; }
+        }
+        if (row) { row.items.push(it); row.size = Math.max(row.size, it.size); }
+        else rows.push({ y: it.y, size: it.size, items: [it] });
+    }
+    // A small raised or lowered piece (a footnote mark, a subscript) joins the line beside it
+    for (let k = rows.length - 1; k >= 0; k--) {
+        const r = rows[k];
+        if (r.items.some(i => i.str.trim().length > 3)) continue;
+        r.items = r.items.filter(j => {
+            const home = rows.find(o => o !== r && o.size > j.size * 1.2 && Math.abs(o.y - j.y) < 0.7 * o.size
+                && o.items.some(i => j.x - (i.x + i.w) < o.size && i.x - (j.x + j.w) < o.size));
+            if (home) home.items.push(j);
+            return !home;
+        });
+        if (!r.items.length) rows.splice(k, 1);
+    }
+
+    // Gutters: narrow upright strips that no text crosses on almost every row,
+    // with text on both sides. A line is always split there, even where its
+    // gap is small, so columns set close together stay apart
+    const sizesSorted = items.map(i => i.size).sort((a, b) => a - b);
+    const typical = sizesSorted[sizesSorted.length >> 1] || 10;
+    const gutters = [];
+    if (rows.length >= 6) {
+        const x0 = Math.floor(Math.min(...items.map(i => i.x))), x1 = Math.ceil(Math.max(...items.map(i => i.x + i.w)));
+        const cover = new Uint16Array(x1 - x0 + 1), spans = new Uint16Array(x1 - x0 + 1);
+        for (const row of rows) {
+            const lo = Math.min(...row.items.map(i => i.x)) - x0, hi = Math.max(...row.items.map(i => i.x + i.w)) - x0;
+            for (const it of row.items) for (let x = Math.max(0, Math.floor(it.x - x0)); x < Math.ceil(it.x + it.w - x0); x++) cover[x]++;
+            for (let x = Math.ceil(lo); x < hi; x++) spans[x]++;
+        }
+        let start = -1;
+        for (let x = 0; x <= cover.length; x++) {
+            const open = x < cover.length && cover[x] <= rows.length * 0.08 && spans[x] >= rows.length * 0.4;
+            if (open && start < 0) start = x;
+            if (!open && start >= 0) {
+                if (x - start >= 0.3 * typical && start > 0 && x < cover.length) gutters.push([x0 + start, x0 + x]);
+                start = -1;
+            }
+        }
+    }
+    const acrossGutter = (a, b) => gutters.some(([g0, g1]) => a <= g0 + 1 && b >= g1 - 1);
+    // A piece of text that runs over a gutter holds two columns: split it at
+    // the space nearest the gutter, guessing positions from the letters
+    for (const row of rows) {
+        row.items = row.items.flatMap(it => {
+            const g = gutters.find(([g0, g1]) => it.x < g0 && it.x + it.w > g1);
+            if (!g || it.str.length < 4) return [it];
+            const at = Math.round(((g[0] + g[1]) / 2 - it.x) / it.w * it.str.length);
+            let cut = -1;
+            for (let d = 0; d <= 4 && cut < 0; d++) {
+                if (/\s/.test(it.str[at + d] || '')) cut = at + d;
+                else if (/\s/.test(it.str[at - d] || '')) cut = at - d;
+            }
+            if (cut <= 0) return [it];
+            const left = it.str.slice(0, cut), right = it.str.slice(cut).trimStart();
+            const per = it.w / it.str.length;
+            return [{ ...it, str: left, w: Math.min(left.length * per, g[0] - it.x) },
+                { ...it, str: right, x: Math.max(it.x + (it.str.length - right.length) * per, g[1]), w: right.length * per }];
+        });
+    }
+
+    // Pieces of a row: split it where the gap is wide
+    const lines = [];
+    for (const row of rows) {
+        const its = row.items.sort((p, q) => p.x - q.x);
+        let frag = null;
+        const close = () => { if (frag) { frag.text = frag.text.trim(); if (frag.text) lines.push(frag); } frag = null; };
+        for (const it of its) {
+            const size = Math.max(frag?.size || 0, it.size);
+            if (frag) {
+                const gap = it.x - frag.x1;
+                const last = frag.parts[frag.parts.length - 1];
+                // Text drawn twice to look bold
+                if (last.str === it.str && Math.abs(last.x - it.x) < 0.2 * size) continue;
+                const marker = PDF_BULLET.test(frag.text.trim()) || PDF_NUMBER.test(frag.text.trim());
+                if ((gap > 0.9 * size || (gap > 0.15 * size && acrossGutter(frag.x1, it.x)))
+                    && !(marker && frag.parts.length === 1 && gap < 4 * size)) close();
+            }
+            if (!frag) {
+                frag = { text: it.str, x0: it.x, x1: it.x + it.w, y: row.y, size: it.size, parts: [it], rtl: 0 };
+            } else {
+                const gap = it.x - frag.x1;
+                // Chinese, Japanese and Korean are written without spaces, even when spread out
+                const glue = gap > 0.12 * size && !/\s$/.test(frag.text) && !/^\s/.test(it.str)
+                    && !(CJK.test(frag.text.slice(-1)) && CJK.test(it.str.trim()[0])) ? ' ' : '';
+                frag.text += glue + it.str;
+                frag.x1 = Math.max(frag.x1, it.x + it.w);
+                frag.size = size;
+                frag.parts.push(it);
+            }
+            frag.rtl += it.rtl ? it.str.length : -it.str.length;
+        }
+        close();
+    }
+    // Right-to-left text: put its pieces back in reading order
+    for (const l of lines) {
+        if (l.rtl > 0 && l.parts.length > 1) {
+            l.text = l.parts.slice().reverse().map(p => p.str.trim()).join(' ');
+        }
+        l.text = l.text.replace(CJK_SPREAD, m => m.replace(/ /g, ''));
+        l.top = l.y - 0.8 * l.size;
+        l.bottom = l.y + 0.25 * l.size;
+        delete l.parts;
+    }
+    return { lines, height: pageHeight };
+}
+
+// Headers, footers and page numbers: lines near the top or bottom edge that
+// repeat on many pages, digits aside, or that are only a page number
+function pdfDropRepeats(pages) {
+    const key = l => l.text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ');
+    const inEdge = (l, p) => l.top < p.height * 0.12 || l.bottom > p.height * 0.88;
+    const isPageNumber = t => /^(?:page\s*)?(?:#|[ivxlc]{1,6})(?:\s*(?:of|\/)\s*#)?$/i.test(t) || /^[-–—]\s*#\s*[-–—]$/.test(t);
+    const seen = new Map();
+    pages.forEach((p, i) => p.lines.forEach(l => {
+        if (!inEdge(l, p)) return;
+        const k = key(l);
+        if (!seen.has(k)) seen.set(k, new Set());
+        seen.get(k).add(i);
+    }));
+    const need = Math.max(2, Math.ceil(pages.length * 0.3));
+    let dropped = 0;
+    pages.forEach(p => {
+        p.lines = p.lines.filter(l => {
+            if (!inEdge(l, p)) return true;
+            const k = key(l);
+            const drop = isPageNumber(k) || (pages.length >= 2 && seen.get(k).size >= need && k.length < 120);
+            if (drop) dropped++;
+            return !drop;
+        });
+    });
+    return dropped;
+}
+
+// Simple tables: three or more rows of short pieces lined up in columns
+function pdfFindTables(lines, bodySize, pageHeight) {
+    const rows = [];
+    for (const l of lines.slice().sort((p, q) => p.y - q.y || p.x0 - q.x0)) {
+        const r = rows[rows.length - 1];
+        if (r && Math.abs(r.y - l.y) <= 0.4 * Math.min(r.size, l.size)) { r.lines.push(l); r.size = Math.max(r.size, l.size); }
+        else rows.push({ y: l.y, size: l.size, lines: [l] });
+    }
+    const short = r => r.lines.length >= 2 && r.lines.reduce((n, l) => n + l.text.length, 0) / r.lines.length < (r.lines.length >= 3 ? 40 : 28);
+    const tables = [];
+    let i = 0;
+    while (i < rows.length) {
+        if (!short(rows[i])) { i++; continue; }
+        let j = i + 1;
+        while (j < rows.length && rows[j].y - rows[j - 1].y < 3.2 * Math.max(rows[j].size, bodySize)) {
+            if (short(rows[j])) { j++; continue; }
+            // One short label on its own (a section row) can sit inside a table
+            if (rows[j].lines.length === 1 && rows[j].lines[0].text.length < 40 && j + 1 < rows.length && short(rows[j + 1])
+                && rows[j + 1].y - rows[j].y < 3.2 * rows[j].size) { j++; continue; }
+            break;
+        }
+        const run = rows.slice(i, j);
+        const table = run.filter(short).length >= 3 && pdfTableCells(run, bodySize, pageHeight);
+        if (table) { tables.push(table); i = j; } else i++;
+    }
+    return tables;
+}
+
+// Cut a run of rows into columns, where no piece of text sits
+function pdfTableCells(run, bodySize, pageHeight) {
+    const multi = run.filter(r => r.lines.length >= 2);
+    const x0 = Math.min(...run.flatMap(r => r.lines.map(l => l.x0)));
+    const x1 = Math.max(...run.flatMap(r => r.lines.map(l => l.x1)));
+    const cover = new Uint16Array(Math.ceil(x1 - x0) + 2);
+    multi.forEach(r => r.lines.forEach(l => { for (let x = Math.floor(l.x0 - x0); x < Math.ceil(l.x1 - x0); x++) cover[x]++; }));
+    const allowed = Math.floor(multi.length * 0.15);
+    const cuts = [];
+    let start = -1;
+    for (let x = 0; x < cover.length; x++) {
+        if (cover[x] <= allowed) { if (start < 0) start = x; }
+        else if (start >= 0) {
+            if (start > 0 && x - start >= 0.4 * bodySize) cuts.push(x0 + (start + x) / 2);
+            start = -1;
+        }
+    }
+    if (!cuts.length) return null;
+    const cols = cuts.length + 1;
+    const colOf = l => cuts.filter(c => c < l.x0 + 1).length;
+    // Most rows must put their pieces in different columns
+    const clean = multi.filter(r => new Set(r.lines.map(colOf)).size === r.lines.length).length;
+    if (clean < multi.length * 0.6) return null;
+    // Columns of prose are a page layout, not a table: their lines are long,
+    // or each one carries on in the line below
+    const lengths = multi.flatMap(r => r.lines.map(l => l.text.length)).sort((a, b) => a - b);
+    if (cols === 2 && lengths[lengths.length >> 1] > 25) return null;
+    let carry = 0, steps = 0;
+    const flows = [];
+    for (let c = 0; c < cols; c++) {
+        const down = run.map(r => r.lines.find(l => colOf(l) === c)).filter(Boolean);
+        let mine = 0;
+        for (let k = 1; k < down.length; k++) {
+            steps++;
+            const prev = down[k - 1].text, next = down[k].text;
+            if ((/^\p{Ll}/u.test(next) || (CJK.test(prev.slice(-1)) && CJK.test(next[0]))) && !/[.!?:;。！？：；]$/.test(prev)) { carry++; mine++; }
+        }
+        // This column reads as running sentences
+        flows.push(down.length >= 3 && mine >= (down.length - 1) * 0.5);
+    }
+    if (cols <= 3 && carry >= steps * 0.5) return null;
+    // Prose columns are filled to their width, line after line. Index pages and
+    // other column layouts run down most of the page in long pieces
+    const prose = [];
+    for (let c = 0; c < cols; c++) {
+        const widths = run.flatMap(r => r.lines.filter(l => colOf(l) === c).map(l => l.x1 - l.x0)).sort((a, b) => a - b);
+        prose.push(widths.length >= 3 && widths[widths.length >> 1] >= 0.8 * widths[widths.length - 1]
+            && widths[widths.length - 1] > 8 * bodySize);
+    }
+    if (prose.filter(Boolean).length >= Math.max(2, cols * 0.6)) return null;
+    // Text running beside a table: leave that column out and look again
+    const edge = prose[0] ? 0 : prose[cols - 1] ? cols - 1 : -1;
+    if (edge >= 0 && cols > 2 && flows[edge]) {
+        const rest = run.map(r => ({ ...r, lines: r.lines.filter(l => colOf(l) !== edge) })).filter(r => r.lines.length);
+        return rest.filter(r => r.lines.length >= 2).length >= 3 ? pdfTableCells(rest, bodySize, pageHeight) : null;
+    }
+    const spanned = Math.max(...run.map(r => r.y)) - Math.min(...run.map(r => r.y));
+    if (run.length >= 15 && spanned > 0.6 * pageHeight && lengths[lengths.length >> 1] > 18) return null;
+    // Long runs of look-alike columns, as wide as each other and holding the
+    // same kind of text, are a page set in columns (an index, a list of names)
+    if (run.length >= 12) {
+        const stats = [...Array(cols).keys()].map(c => {
+            const cells = run.flatMap(r => r.lines.filter(l => colOf(l) === c));
+            return { width: Math.max(...cells.map(l => l.x1)) - Math.min(...cells.map(l => l.x0)), length: cells.reduce((n, l) => n + l.text.length, 0) / Math.max(1, cells.length) };
+        });
+        const alike = key => Math.min(...stats.map(t => t[key])) >= 0.7 * Math.max(...stats.map(t => t[key]));
+        if (alike('width') && alike('length') && lengths[lengths.length >> 1] > 12) return null;
+    }
+
+    const grid = [];
+    let prev = null;
+    for (const r of run) {
+        const cells = Array(cols).fill('');
+        r.lines.sort((p, q) => p.x0 - q.x0).forEach(l => { const c = colOf(l); cells[c] = cells[c] ? cells[c] + ' ' + l.text : l.text; });
+        // A wrapped cell: a row with an empty first column, close under the last one
+        const filled = cells.filter(Boolean).length;
+        if (prev && !cells[0] && grid.length && filled <= Math.ceil(cols / 2) && r.y - prev.y < 1.5 * r.size) {
+            const last = grid[grid.length - 1];
+            cells.forEach((t, c) => { if (t) last[c] = last[c] ? last[c] + ' ' + t : t; });
+        } else grid.push(cells);
+        prev = r;
+    }
+    const lines = run.flatMap(r => r.lines);
+    return {
+        table: grid, lines,
+        x0, x1: x1, top: Math.min(...lines.map(l => l.top)), bottom: Math.max(...lines.map(l => l.bottom)),
+        y: Math.min(...lines.map(l => l.y)), size: Math.max(...lines.map(l => l.size)),
+    };
+}
+
+// Reading order: cut the page where a clear gap runs all the way across or
+// all the way down, again and again, and read the pieces top to bottom and
+// column by column
+function pdfReadingOrder(boxes, size, rtl, lead = 0.2 * size) {
+    if (boxes.length <= 1) return [boxes];
+    const gaps = (lo, hi) => {
+        const sorted = boxes.slice().sort((p, q) => p[lo] - q[lo]);
+        const found = [];
+        let reach = sorted[0][hi];
+        for (let k = 1; k < sorted.length; k++) {
+            if (sorted[k][lo] - reach > 0) found.push({ at: reach, width: sorted[k][lo] - reach });
+            reach = Math.max(reach, sorted[k][hi]);
+        }
+        return found;
+    };
+    const top = Math.min(...boxes.map(b => b.top)), bottom = Math.max(...boxes.map(b => b.bottom));
+    const split = (lo, hi, at) => [boxes.filter(b => b[hi] <= at), boxes.filter(b => b[lo] > at)];
+    // A gap across must be clearly wider than the space between lines
+    const across = gaps('top', 'bottom').filter(g => g.width >= Math.max(0.45 * size, 1.5 * lead + 0.1 * size));
+    const down = gaps('x0', 'x1').filter(g => g.width >= 0.3 * size).sort((p, q) => q.width - p.width);
+    // Columns that each run most of the way down win over a gap across
+    const tall = side => new Set(side.map(b => Math.round(b.y))).size >= 2
+        && (Math.max(...side.map(b => b.bottom)) - Math.min(...side.map(b => b.top))) >= 0.5 * (bottom - top);
+    // A single line, however wide its gaps, is read left to right
+    if (Math.max(...boxes.map(b => b.y)) - Math.min(...boxes.map(b => b.y)) < 0.4 * size) return [boxes];
+    const columns = down.find(g => split('x0', 'x1', g.at).every(tall));
+    const recurse = parts => parts.flatMap(part => pdfReadingOrder(part, size, rtl, lead));
+    if (columns) { const [l, r] = split('x0', 'x1', columns.at); return recurse(rtl ? [r, l] : [l, r]); }
+    if (across.length) {
+        const parts = [];
+        let rest = boxes;
+        for (const g of across) { const [a, b] = [rest.filter(x => x.bottom <= g.at), rest.filter(x => x.bottom > g.at)]; if (a.length) parts.push(a); rest = b; }
+        if (rest.length) parts.push(rest);
+        if (parts.length > 1) return recurse(parts);
+    }
+    if (down.length) { const [l, r] = split('x0', 'x1', down[0].at); if (l.length && r.length) return recurse(rtl ? [r, l] : [l, r]); }
+    return [boxes];
+}
+
+const pdfEscape = t => t.replace(/([\\`*_])/g, '\\$1');
+
+// One page column at a time: lines into paragraphs, headings, list items and tables
+function pdfBlocks(group, bodySize) {
+    const items = group.slice().sort((p, q) => p.top - q.top || p.x0 - q.x0);
+    // Pieces on the same baseline here are one line
+    const lines = [];
+    for (const it of items) {
+        const last = lines[lines.length - 1];
+        if (!it.table && last && !last.table && Math.abs(last.y - it.y) < 0.4 * Math.min(last.size, it.size)) {
+            last.text += ' ' + it.text; last.x1 = Math.max(last.x1, it.x1); last.bottom = Math.max(last.bottom, it.bottom);
+        } else lines.push({ ...it });
+    }
+    const left = Math.min(...lines.map(l => l.x0)), right = Math.max(...lines.map(l => l.x1));
+    const steps = [];
+    for (let k = 1; k < lines.length; k++) {
+        if (!lines[k].table && !lines[k - 1].table && Math.abs(lines[k].size - lines[k - 1].size) < 0.1 * lines[k].size) steps.push(lines[k].y - lines[k - 1].y);
+    }
+    steps.sort((a, b) => a - b);
+    const step = steps.length ? steps[steps.length >> 1] : bodySize * 1.2;
+
+    const blocks = [];
+    let cur = null;
+    for (const l of lines) {
+        if (l.table) { blocks.push({ type: 'table', rows: l.table }); cur = null; continue; }
+        const marker = l.text.match(PDF_MARKER);
+        const p = cur && cur.lines[cur.lines.length - 1];
+        let fresh = !cur || !!marker;
+        if (p && !fresh) {
+            const gap = l.y - p.y;
+            const sizeChange = Math.abs(l.size - p.size) > 0.12 * Math.max(l.size, p.size);
+            const sentenceEnd = /[.!?:;)"”’]$/.test(p.text);
+            fresh = sizeChange || gap > step * 1.4 || gap < 0
+                || (sentenceEnd && p.x1 < right - 3 * l.size && cur.type !== 'list')
+                || (sentenceEnd && l.x0 > left + 0.8 * l.size && l.x0 > cur.lines[0].x0 + 0.8 * l.size && cur.type !== 'list')
+                || (cur.type === 'list' && l.x0 < cur.lines[0].x0 + 0.5 * l.size && sentenceEnd);
+        }
+        if (fresh) {
+            cur = { type: marker ? 'list' : 'para', lines: [l], marker: marker && marker[1], x0: l.x0, size: l.size };
+            blocks.push(cur);
+        } else cur.lines.push(l);
+    }
+    return blocks;
+}
+
+function pdfJoinLines(lines) {
+    let text = '';
+    for (const l of lines) {
+        const t = l.text.trim();
+        if (!text) { text = t; continue; }
+        // A word broken at the line end joins up, unless the rest of it has a
+        // hyphen of its own, as in "English-to-German"
+        if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(t) && /^[^\s-]+-/.test(t)) text += t;
+        else if (/\p{L}[-\u00AD]$/u.test(text) && /^\p{Ll}/u.test(t)) text = text.slice(0, -1) + t;
+        else if (CJK.test(text.slice(-1)) && CJK.test(t[0])) text += t;
+        else text += ' ' + t;
+    }
+    return text.replace(/\u00AD/g, '');
+}
+
+// The whole file, as Markdown for the cleaner and as plain text for the box
+function pdfToText(pages) {
+    const laid = pages.map(pdfPageLines);
+    const repeated = pdfDropRepeats(laid);
+    // The size most of the text is set in
+    const sizes = new Map();
+    laid.forEach(p => p.lines.forEach(l => { const s = Math.round(l.size * 2) / 2; sizes.set(s, (sizes.get(s) || 0) + l.text.length); }));
+    const bodySize = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
+
+    const blocks = [];
+    const empty = [];
+    laid.forEach((p, n) => {
+        if (!p.lines.length) { if (!pages[n].items.length) empty.push(n + 1); return; }
+        const tables = pdfFindTables(p.lines, bodySize, p.height);
+        const inTable = new Set(tables.flatMap(t => t.lines));
+        const boxes = [...p.lines.filter(l => !inTable.has(l)), ...tables];
+        const rtl = p.lines.filter(l => l.rtl > 0).length > p.lines.length / 2;
+        // The usual space between one line and the next one below it
+        const byTop = p.lines.slice().sort((a, b) => a.top - b.top);
+        const spaces = [];
+        byTop.forEach((l, k) => {
+            const below = byTop.slice(k + 1).find(o => o.top > l.top + 0.5 * l.size && o.x0 < l.x1 && o.x1 > l.x0);
+            if (below && below.top - l.bottom > 0) spaces.push(below.top - l.bottom);
+        });
+        spaces.sort((a, b) => a - b);
+        const lead = spaces.length >= 3 ? spaces[spaces.length >> 1] : 0.2 * bodySize;
+        const pageBlocks = pdfReadingOrder(boxes, bodySize, rtl, lead).flatMap(g => pdfBlocks(g, bodySize));
+        // A paragraph cut by the page break carries on
+        const prev = blocks[blocks.length - 1], first = pageBlocks[0];
+        if (prev?.type === 'para' && first?.type === 'para' && !/[.!?:]$/.test(prev.lines[prev.lines.length - 1].text)
+            && /^\p{Ll}/u.test(first.lines[0].text) && Math.abs(prev.size - first.size) < 0.12 * prev.size) {
+            prev.lines.push(...first.lines);
+            pageBlocks.shift();
+        }
+        blocks.push(...pageBlocks);
+    });
+
+    // Headings: short paragraphs set clearly larger than the text
+    const headingSizes = [...new Set(blocks.filter(b => b.type === 'para' && b.size >= bodySize * 1.15
+        && b.lines.length <= 3 && pdfJoinLines(b.lines).length <= 160).map(b => Math.round(b.size * 2) / 2))].sort((a, b) => b - a);
+    const md = [], plain = [], kindOf = [];
+    let topKind = '';
+    let listLevels = [];
+    blocks.forEach(b => {
+        if (b.type === 'table') {
+            listLevels = [];
+            md.push(buildMarkdownTable(b.rows.map(r => r.map(c => pdfEscape(c).replace(/\|/g, '\\|')))));
+            plain.push(b.rows.map(r => r.join('\t')).join('\n'));
+            return;
+        }
+        let text = pdfJoinLines(b.lines);
+        const level = headingSizes.indexOf(Math.round(b.size * 2) / 2);
+        if (b.type === 'para' && level >= 0 && b.size >= bodySize * 1.15 && b.lines.length <= 3 && text.length <= 160) {
+            listLevels = [];
+            md.push('#'.repeat(Math.min(level + 1, 3)) + ' ' + pdfEscape(text));
+            plain.push(text);
+            return;
+        }
+        if (b.type === 'list') {
+            const rest = text.replace(PDF_MARKER, '');
+            const numbered = /^\(?\d{1,3}[.)]$/.test(b.marker);
+            const plainMarker = PDF_BULLET.test(b.marker) || /^[-–—]$/.test(b.marker) ? '•' : b.marker;
+            // Nesting from how far in the marker sits
+            while (listLevels.length && listLevels[listLevels.length - 1] > b.x0 + 0.5 * b.size) listLevels.pop();
+            if (!listLevels.length || listLevels[listLevels.length - 1] < b.x0 - 0.5 * b.size) listLevels.push(b.x0);
+            const depth = listLevels.length - 1;
+            if (numbered || PDF_BULLET.test(b.marker) || /^[-–—]$/.test(b.marker)) {
+                const mark = numbered ? b.marker.replace(/[()]/g, '').replace(/\)$/, '.') : '-';
+                md.push('    '.repeat(depth) + mark + ' ' + pdfEscape(rest));
+            if (!depth) topKind = numbered ? 'ol' : 'ul';
+            kindOf[md.length - 1] = topKind;
+            } else {
+                // Letters and roman numerals have no Markdown list, so keep them as written
+                listLevels = [];
+                md.push(pdfEscape(b.marker) + ' ' + pdfEscape(rest));
+            }
+            plain.push('  '.repeat(depth) + plainMarker + ' ' + rest);
+            return;
+        }
+        listLevels = [];
+        // Keep a line that starts like Markdown as plain text
+        md.push(pdfEscape(text).replace(/^(#{1,6}\s|>|[-+]\s|\d+[.)]\s)/, '\\$1'));
+        plain.push(text);
+    });
+    // List items sit together; everything else is a paragraph of its own
+    const together = k => kindOf[k] && kindOf[k] === kindOf[k - 1];
+    const join = (out, close) => out.reduce((s, t, k) => !k ? t : s + (close(k) ? '\n' : '\n\n') + t, '');
+    return {
+        markdown: join(md, together),
+        plain: join(plain, k => blocks[k].type === 'list' && blocks[k - 1].type === 'list'),
+        pages: pages.length,
+        emptyPages: empty,
+        repeated,
+    };
+}
+
+function isPdfFile(file) {
+    return file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+}
+
+async function openPdf(file) {
+    const status = document.getElementById('pdf-status');
+    const show = text => { pdfNote = text; status.textContent = text; status.hidden = !text; };
+    if (!isPdfFile(file)) {
+        show("That isn't a PDF. For anything else, copy the text and paste it in.");
+        return;
+    }
+    show('Reading the PDF…');
+    let result;
+    try {
+        const pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()), (n, total) => {
+            if (total > 3) show(`Reading page ${n} of ${total}…`);
+        });
+        result = pdfToText(pages);
+    } catch (e) {
+        droppedPdf = null;
+        show(e?.name === 'PasswordException'
+            ? "This PDF is locked with a password, so I can't open it here. Open it in your PDF app and copy the text instead."
+            : e?.name === 'TooSlow'
+                ? "This PDF was taking too long to read, so I stopped. Open it in your PDF app and copy the text instead."
+                : "I couldn't read this PDF. Open it in your PDF app and copy the text instead.");
+        return;
+    }
+    const scanned = result.emptyPages;
+    if (!result.plain.trim()) {
+        droppedPdf = null;
+        show(scanned.length === result.pages
+            ? `This PDF is a scan: its ${result.pages === 1 ? 'page is a picture' : 'pages are pictures'} of text, with no text inside, so there's nothing for me to clean. Your PDF app may be able to turn it into text (look for "OCR" or "Recognize text").`
+            : 'This PDF has no text I can read.');
+        return;
+    }
+    const list = pages => pages.length === 1 ? `Page ${pages[0]} is` : `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]} are`;
+    const note = scanned.length
+        ? `Read ${file.name}. ${list(scanned)} scanned, with no text inside, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`
+        : `Read ${file.name}.`;
+    droppedPdf = { name: file.name, plain: result.plain, markdown: result.markdown };
+    document.getElementById('input').value = result.plain;
+    pastedHTML = '';
+    pastedPlain = result.plain;
+    incrementPasteCounter();
+    show(note);
+    setInputMode('pdf', { automatic: true });
+}
+
+// Drop a PDF anywhere on the page, or choose one
+window.addEventListener('dragover', e => {
+    if (![...e.dataTransfer.types].includes('Files')) return;
+    e.preventDefault();
+    document.getElementById('from').classList.add('dropping');
+});
+window.addEventListener('dragleave', e => {
+    if (!e.relatedTarget) document.getElementById('from').classList.remove('dropping');
+});
+window.addEventListener('drop', e => {
+    if (![...e.dataTransfer.types].includes('Files')) return;
+    e.preventDefault();
+    document.getElementById('from').classList.remove('dropping');
+    const file = e.dataTransfer.files[0];
+    if (file) openPdf(file);
+});
+document.getElementById('pdf-file').addEventListener('change', e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) openPdf(file);
+});
 
 // ============================================================================
 // PASTE COUNTER (localStorage)
