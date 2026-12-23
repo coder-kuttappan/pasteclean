@@ -438,3 +438,15 @@ test('dropping a file onto the page opens it instead of leaving the site', async
     assert.equal(await page.locator('#input').inputValue(), 'Dropped right on the box.');
     assert.equal(page.url(), base);
 });
+
+test('a two-row table of amounts is read row by row', async () => {
+    const row = (y, a, b) => [{ x: 72, y, text: a }, { x: 252, y, text: b }];
+    const r = await drop(makePdf([{ texts: [...row(300, 'Rent', '110,000'), ...row(316, 'Fees', 'Rs 2,200')] }]));
+    assert.equal(r.input, 'Rent\t110,000\nFees\tRs 2,200');
+});
+
+test('two short lines in two columns of words are not turned into a table', async () => {
+    const row = (y, a, b) => [{ x: 72, y, text: a }, { x: 320, y, text: b }];
+    const r = await drop(makePdf([{ texts: [...row(300, 'Our office', 'Your details'), ...row(316, 'Main Road', 'Name and date')] }]));
+    assert.doesNotMatch(r.markdown, /\|/);
+});
