@@ -2753,7 +2753,7 @@ function hindiReader() {
         const text = items.map(it => it.str).join(' ');
         if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3)) return null;
         let tables;
-        try { tables = await loadHindiTables(); } catch { return null; }
+        try { tables = await loadHindiTables(); } catch { return { found: { unloaded: true, other: [], skipped: [] } }; }
         const glyphs = hindiPageGlyphs(lib, page, await page.getOperatorList())
             .filter(g => g.font && g.sz > 0)
             .map(g => ({ ...g, info: fontInfo(g.font, tables.shapes) }));
@@ -2774,12 +2774,13 @@ function hindiReader() {
             if (own.reduce((n, g) => n + solid(g.uni), 0) < 0.95 * ownText) { found.skipped.push(info.name); continue; }
             if (info.kind === 'lohit') {
                 const shaped = own.map(g => info.label(g.ch)).filter(l => l !== undefined);
-                if (shaped.filter(l => l !== null).length < 0.9 * shaped.length) { found.skipped.push(info.name); continue; }
+                // No shapes at all (the font file isn't in the PDF, or can't be read) must not count as all known
+                if (!shaped.length || shaped.filter(l => l !== null).length < 0.9 * shaped.length) { found.skipped.push(info.name); continue; }
             }
             fix.add(id);
             if (info.kind === 'old') oldFontSeen = true;
         }
-        if (!fix.size) return found.other.length ? { found } : null;
+        if (!fix.size) return found.other.length || found.skipped.length ? { found } : null;
 
         // Lines, top to bottom, each in reading order. Old fonts keep the order
         // the PDF draws them in (Word nudges their marks a little); Lohit goes
@@ -3475,6 +3476,7 @@ function pdfFill(file, numbers) {
 function pdfHindiNote(found, rebuilt) {
     const sum = found.reduce((s, f) => ({ unknown: s.unknown + (f.unknown || 0), other: [...s.other, ...f.other], skipped: [...s.skipped, ...f.skipped] }), { unknown: 0, other: [], skipped: [] });
     const notes = [];
+    if (found.some(f => f.unloaded)) notes.push("This PDF has Hindi, and the Hindi repair hasn't loaded, so the text is exactly as the PDF gave it. Check your internet connection and open the file again.");
     if (rebuilt) {
         notes.push("Its Hindi text was stored in a broken way, so I rebuilt it from the letter shapes. A few letters may still be wrong, so check names, dates and numbers against the PDF.");
         if (sum.unknown) notes.push(sum.unknown === 1 ? 'One letter I couldn\'t work out shows as �.' : `${sum.unknown} letters I couldn't work out show as �.`);

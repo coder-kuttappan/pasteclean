@@ -53,7 +53,7 @@ const WORDS = {
 // (named `lohitName`), { y, text } in Helvetica, or { y, kruti } in a font
 // named KrutiDev010 (not embedded, so only its name and the keystrokes count)
 // Several pages: pass an array of such line lists
-function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi' } = {}) {
+function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi', embed = true } = {}) {
     const pageLines = Array.isArray(lines[0]) ? lines : [lines];
     const objs = [];
     const add = body => objs.push(body) + 2;
@@ -66,7 +66,7 @@ function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi' } = {}) {
     // The broken text map: every glyph says it is र
     const cmap = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Broken def 1 begincodespacerange <0000> <FFFF> endcodespacerange ${gids.length} beginbfchar ${gids.map(g => `<${g.toString(16).padStart(4, '0')}> <0930>`).join(' ')} endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`;
     const toUnicode = add(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`);
-    const desc = add(`<< /Type /FontDescriptor /FontName /${lohitName} /Flags 4 /FontBBox [-500 -400 1500 1100] /ItalicAngle 0 /Ascent 1000 /Descent -400 /CapHeight 700 /StemV 80 /FontFile2 ${file} 0 R >>`);
+    const desc = add(`<< /Type /FontDescriptor /FontName /${lohitName} /Flags 4 /FontBBox [-500 -400 1500 1100] /ItalicAngle 0 /Ascent 1000 /Descent -400 /CapHeight 700 /StemV 80 ${embed ? `/FontFile2 ${file} 0 R` : ''} >>`);
     const cid = add(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${lohitName} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc} 0 R /CIDToGIDMap /Identity /DW 0 /W [${gids.map(g => `${g} [${widths[g]}]`).join(' ')}] >>`);
     const type0 = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${lohitName} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${toUnicode} 0 R >>`);
     const esc = t => t.replace(/[\\()]/g, '\\$&');
@@ -231,4 +231,17 @@ test('the Hindi switch and the removed-headers switch work side by side', async 
     assert.doesNotMatch(r.input, /HIGH COURT ORDER SHEET/);
     assert.doesNotMatch(r.input, /विधि/);
     assert.equal(r.hindi, 'Show the rebuilt Hindi');
+});
+
+test('a Lohit font that is not inside the PDF keeps its text as it was', async () => {
+    const r = await drop(makePdf([{ y: 80, text: 'Order sheet' }, { y: 120, words: ['विधि', 'न्यायालय'] }], { embed: false }));
+    assert.match(r.input, /ररर/);
+    assert.doesNotMatch(r.status, /rebuilt/);
+    assert.match(r.status, /exactly as the PDF gave it/);
+});
+
+test('if the Hindi repair cannot load, the app says so', async () => {
+    await context.route(/hindi-lohit-shapes|krutidev/, r => r.abort());
+    const r = await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }]));
+    assert.match(r.status, /Hindi repair hasn't loaded/);
 });
