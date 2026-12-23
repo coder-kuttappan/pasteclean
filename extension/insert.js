@@ -91,7 +91,7 @@
             target.dispatchEvent(event);
             if (event.defaultPrevented) {
                 // The editor took it. Give it a moment to put the text in.
-                for (let i = 0; i < 10 && !watcher.changed(); i++) await wait(50);
+                for (let i = 0; i < 20 && !watcher.changed(); i++) await wait(50);
                 if (watcher.changed()) return 'paste-event';
             }
             // Nobody took it: insert it the way the browser would, which Ctrl+Z
