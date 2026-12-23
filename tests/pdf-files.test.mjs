@@ -482,19 +482,9 @@ test('the left box shows the PDF page itself, with nothing blocked or fetched el
     await drawn();
     assert.ok((await ink())[0] > 50);
     assert.equal(await page.locator('#input').isVisible(), false);
-    assert.equal(await page.getByRole('button', { name: 'Pages' }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.getByRole('button', { name: 'Whole document' }).getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await page.evaluate(() => blocked), []);
     assert.deepEqual(requests.filter(u => !u.startsWith(base) && !u.startsWith('data:')), []);
-});
-
-test('Text shows the words, and editing them keeps the pages to go back to', async () => {
-    await drop(onePage('A word to fix.'));
-    await page.getByRole('button', { name: 'Text', exact: true }).click();
-    assert.equal(await page.locator('#input').inputValue(), 'A word to fix.');
-    await page.locator('#input').pressSequentially(' More.');
-    assert.match(await page.evaluate(() => intermediateMarkdown), /More/);
-    await page.getByRole('button', { name: 'Pages' }).click();
-    await drawn();
 });
 
 test('pasting over the pages replaces the file, and Clear removes them', async () => {
@@ -547,7 +537,6 @@ test('a scan opened after another file does not keep that file\'s text', async (
     await drawn();
     assert.equal(await page.locator('#pdf-status').isVisible(), true);
     assert.equal(await page.locator('#btn-copy').isDisabled(), true);
-    await page.getByRole('button', { name: 'Text', exact: true }).click();
     assert.doesNotMatch(await page.locator('body').innerText(), /first file/);
 });
 
@@ -595,7 +584,7 @@ test('a box can be removed, and Use whole document brings everything back', asyn
     await drag([50, 180], [400, 215]);
     await page.getByRole('button', { name: 'Remove this area on page 1' }).first().click();
     assert.equal((await state()).input, 'Lower paragraph here.');
-    await page.getByRole('button', { name: 'Use whole document' }).click();
+    await page.getByRole('button', { name: 'Whole document' }).click();
     assert.match((await state()).input, /Top paragraph[\s\S]*Lower paragraph[\s\S]*Second page/);
     assert.equal(await page.locator('.pdf-area').count(), 0);
 });
@@ -623,32 +612,20 @@ test('a box around a table gives just that table', async () => {
     assert.doesNotMatch(md, /above/);
 });
 
-test('boxes stay when switching to Text and back, and a new file starts clean', async () => {
+test('Whole document and Select area switch back and forth without losing boxes', async () => {
     await drop(boxed());
     await select();
     await drag([50, 80], [400, 120]);
-    await page.getByRole('button', { name: 'Text', exact: true }).click();
-    await page.getByRole('button', { name: 'Pages' }).click();
+    await page.getByRole('button', { name: 'Whole document' }).click();
+    assert.match((await state()).input, /Second page/);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    await page.getByRole('button', { name: 'Select area' }).click();
+    assert.equal((await state()).input, 'Top paragraph here.');
     assert.equal(await page.locator('.pdf-area').count(), 1);
     await drop(onePage('Fresh file.'));
     await drawn();
     assert.equal(await page.locator('.pdf-area').count(), 0);
-    assert.equal(await page.getByRole('button', { name: 'Use whole document' }).isVisible(), false);
-});
-
-test('boxes never overwrite typed edits, until asked', async () => {
-    await drop(boxed());
-    await select();
-    await drag([50, 80], [400, 120]);
-    await page.getByRole('button', { name: 'Text', exact: true }).click();
-    await page.locator('#input').fill('My own words.');
-    await page.getByRole('button', { name: 'Pages' }).click();
-    await drawn();
-    await drag([50, 180], [400, 215]);
-    assert.equal((await state()).input, 'My own words.');
-    assert.equal(await page.getByRole('button', { name: 'Use whole document' }).isVisible(), false);
-    await page.getByRole('button', { name: /Undo my edits/ }).click();
-    assert.equal((await state()).input, 'Top paragraph here.');
+    assert.equal(await page.getByRole('button', { name: 'Whole document' }).getAttribute('aria-pressed'), 'true');
 });
 
 test('a bigger box replaces the box inside it', async () => {
@@ -658,4 +635,37 @@ test('a bigger box replaces the box inside it', async () => {
     await drag([40, 60], [500, 230]);
     assert.equal(await page.locator('.pdf-area').count(), 1);
     assert.equal((await state()).input.match(/Top paragraph/g).length, 1);
+});
+
+// Expanding one side to fill the window
+for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    test(`Expand shows the page and the cleaned text large, at ${size.width}px`, async () => {
+        await page.setViewportSize(size);
+        await drop(boxed());
+        await drawn();
+        const small = (await page.locator('#pdf-view').boundingBox());
+        await page.locator('#expand-from').click();
+        const big = await page.locator('#pdf-view').boundingBox();
+        assert.ok(big.height > small.height * 1.3 && big.height > size.height * 0.5, JSON.stringify([small, big]));
+        await drawn();
+        // Boxes work at the large size
+        await page.getByRole('button', { name: 'Select area' }).click();
+        await drag([50, 180], [400, 215]);
+        assert.equal((await state()).input, 'Lower paragraph here.');
+        await page.getByRole('button', { name: 'Cleaned', exact: true }).click();
+        assert.ok((await page.locator('.side.to .field').boundingBox()).height > size.height * 0.4);
+        assert.ok(await page.locator('#expand-copy').isVisible());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#expand-bar').isVisible(), false);
+        assert.equal(await page.locator('.pdf-area').count(), 1);
+    });
+}
+
+test('Clear closes an expanded view, and there is no Expand on an empty screen', async () => {
+    assert.equal(await page.locator('.expand-btn:visible').count(), 0);
+    await drop(onePage('Something.'));
+    await page.locator('#expand-to').click();
+    await page.evaluate(() => clearAll());
+    assert.equal(await page.locator('#expand-bar').isVisible(), false);
 });

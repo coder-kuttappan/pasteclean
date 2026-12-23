@@ -106,10 +106,21 @@
         .pdf-area button { position: absolute; top: -14px; right: -14px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0; background: #b3261e; color: #fff; font-weight: 800; line-height: 1; cursor: pointer; }
         #pdf-hint { flex-basis: 100%; }
         #pdf-hint[hidden] { display: none; }
-        #pdf-switch { display: inline-flex; gap: 2px; border: 2px solid var(--line); background: var(--line); }
-        #pdf-switch[hidden] { display: none; }
-        #pdf-switch button { border: 0; background: var(--panel); padding: 3px 12px; font-weight: 600; }
-        #pdf-switch button[aria-pressed="true"] { background: #151515; color: var(--on-ink); }
+        .switch { display: inline-flex; gap: 2px; border: 2px solid var(--line); background: var(--line); }
+        .switch[hidden], .expand-btn[hidden], #expand-bar[hidden] { display: none; }
+        .switch button { border: 0; background: var(--panel); padding: 3px 12px; min-height: 30px; font-weight: 600; }
+        .switch button[aria-pressed="true"] { background: #151515; color: var(--on-ink); font-weight: 800; }
+        .under .expand-btn { margin-left: auto; }
+        html.expanding { overflow: hidden; }
+        #expand-bar { position: fixed; inset: 0 0 auto 0; z-index: 30; display: flex; align-items: center; justify-content: flex-end; gap: 10px; height: 64px; padding: 8px 12px; background: var(--panel); border-bottom: 4px solid var(--line); }
+        #expand-bar .switch { margin-right: auto; }
+        #expand-bar .big { margin-left: 0; min-height: 44px; }
+        .bench > .side.expanded { position: fixed; inset: 64px 0 0 0; z-index: 30; display: flex; flex-direction: column; background: var(--panel); border: 0; }
+        .bench > .side.expanded .field { flex: 1; min-height: 0; height: auto; }
+        .bench > .side.expanded .foot, .bench > .side.expanded.from .top { display: none; }
+        .bench > .side.expanded #change-source { display: none; }
+        .side.expanded .pdf-page { max-width: 1000px; }
+        .side.expanded #output-html, .side.expanded #output-text { max-width: 900px; margin: 0 auto; }
         .field textarea::placeholder { color: var(--soft); opacity: 1; }
         .field :focus-visible { outline-offset: -3px; }
         #output-html-wrap { overflow: auto; }
@@ -176,7 +187,9 @@
             .from .under { justify-content: space-between; min-height: 48px; }
             #change-source { display: inline-block; min-height: 44px; }
             .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
-            #pdf-switch button, #pdf-select, #pdf-whole, #pdf-back { min-height: 40px; }
+            .switch button, .under .expand-btn { min-height: 40px; }
+            #expand-bar { gap: 6px; padding: 8px; }
+            #expand-bar .big { padding: 6px 10px; font-size: 15px; min-width: 0; }
             .under label { min-height: 44px; } .under select { height: 40px; }
             .field { height: 190px; } .to .field { height: 300px; }
             .filled .from .field { height: 104px; }
@@ -254,10 +267,8 @@
                     <button class="text-btn" onclick="acceptSuggestion()" id="suggestion-accept">Switch</button>
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
-                <span id="pdf-switch" role="group" aria-label="Show the PDF as" hidden><button id="pdf-as-pages" onclick="setPdfView('pages')">Pages</button><button id="pdf-as-text" onclick="setPdfView('text')">Text</button></span>
-                <button class="text-btn" id="pdf-select" onclick="toggleAreaSelect()" hidden>Select area</button>
-                <button class="text-btn" id="pdf-whole" onclick="takeAreas(viewer, [])" hidden>Use whole document</button>
-                <button class="text-btn" id="pdf-back" onclick="takeAreas(viewer, viewer.areas)" hidden>Undo my edits and use the PDF's text</button>
+                <span id="pdf-switch" class="switch" role="group" aria-label="How much of the PDF to clean" hidden><button id="pdf-full" onclick="setPdfSelecting(false)">Whole document</button><button id="pdf-select" onclick="setPdfSelecting(true)">Select area</button></span>
+                <button class="text-btn expand-btn" id="expand-from" onclick="openExpanded('from')" hidden>Expand</button>
                 <span id="pdf-hint" hidden>Drag a box around the part you want. Draw more to add them.</span>
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
@@ -284,6 +295,7 @@
                 </div>
             </div>
             <div class="under">
+                <button class="text-btn expand-btn" id="expand-to" onclick="openExpanded('to')" hidden>Expand</button>
                 <div id="font-overrides" class="hidden">
                     <label>Font
                         <select id="font-family" onchange="renderOutput()">
@@ -322,6 +334,12 @@
             <p id="output-hint" class="hidden" hidden></p>
         </section>
     </main>
+
+    <div id="expand-bar" role="toolbar" aria-label="Expanded view" hidden>
+        <span class="switch" id="expand-switch" role="group" aria-label="Which side"><button id="expand-original" onclick="openExpanded('from')">PDF</button><button id="expand-cleaned" onclick="openExpanded('to')">Cleaned</button></span>
+        <button class="big" id="expand-copy" onclick="copyOutput()">Copy</button>
+        <button class="big" id="expand-close" onclick="closeExpanded()">Close</button>
+    </div>
 
     <dialog id="proof" aria-labelledby="proof-title" onclick="if (event.target === this) this.close()">
         <div class="proof">
@@ -540,6 +558,7 @@ function updateBench() {
     show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || pastedPdf));
     show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1 && !droppedPdf.areas?.length);
     showPdfView();
+    showExpanded(filled);
     show('pdf-hindi', !!(pdfNote && droppedPdf?.other && !pdfReading));
     if (droppedPdf?.other) document.getElementById('pdf-hindi').textContent = droppedPdf.fixed ? "Show the PDF's own text" : 'Show the rebuilt Hindi';
     document.getElementById('input').placeholder = currentInputMode === 'pdf'
@@ -2361,12 +2380,13 @@ async function copyOutput() {
 
 function showCopyFeedback(message) {
     const btn = document.getElementById('btn-copy');
-    btn.textContent = message;
+    const big = document.getElementById('expand-copy');
+    btn.textContent = big.textContent = message;
     copyCount++;
     const lines = currentOutputMode === 'markdown' ? REMARKS.copiedMarkdown : REMARKS.copied;
     say(pickRemark(lines, copyCount + (getPasteStats().pastes || 0)).replace('{app}', OUTPUT_LABELS[currentOutputMode]));
     clearTimeout(showCopyFeedback.timer);
-    showCopyFeedback.timer = setTimeout(() => { btn.textContent = copyLabel(); }, 1500);
+    showCopyFeedback.timer = setTimeout(() => { btn.textContent = big.textContent = copyLabel(); }, 1500);
 }
 
 function copyLabel() {
@@ -2423,11 +2443,11 @@ function loadPdfjs() {
 // its own copy of the file, opened with the fonts on, and only the pages near
 // the screen are drawn. `viewer` outlives droppedPdf: fixing a word in Text
 // must not throw the pages away. A new paste, another file or Clear does.
-let viewer = null; // { file, pages, numbers, mode, doc, task, boxes, seen, queue, failed }
+let viewer = null; // { file, pages, numbers, areas, selecting, source, doc, task, boxes, seen, queue, failed }
 
 function openPdfView(file, pages) {
     closePdfView();
-    viewer = { file, pages, numbers: null, mode: 'pages', boxes: [], queue: Promise.resolve(),
+    viewer = { file, pages, numbers: null, boxes: [], queue: Promise.resolve(),
         areas: [], selecting: false, source: null };
     loadPdfView(viewer);
 }
@@ -2447,7 +2467,6 @@ async function loadPdfView(view) {
     } catch {
         if (viewer !== view) return;
         view.failed = true; // the text is already there, so fall back to it
-        view.mode = 'text';
         updateBench();
     }
 }
@@ -2522,28 +2541,16 @@ function closePdfView() {
     document.getElementById('pdf-view').replaceChildren();
 }
 
-function setPdfView(mode) {
-    if (!viewer) return;
-    viewer.mode = mode;
-    updateBench();
-}
-
-// Show the pages or the text, whichever is picked
+// Show the pages, or the text box when they can't be drawn
 function showPdfView() {
-    const pages = !!viewer && !pdfReading && viewer.mode === 'pages';
-    document.getElementById('pdf-switch').hidden = !viewer || !!pdfReading || !!viewer.failed;
-    document.getElementById('pdf-as-pages').setAttribute('aria-pressed', pages);
-    document.getElementById('pdf-as-text').setAttribute('aria-pressed', !pages);
+    const pages = !!viewer && !pdfReading && !viewer.failed;
+    const choosing = pages && !!droppedPdf; // a scan has nothing to choose from
+    document.getElementById('pdf-switch').hidden = !choosing;
+    document.getElementById('pdf-full').setAttribute('aria-pressed', !viewer?.selecting);
+    document.getElementById('pdf-select').setAttribute('aria-pressed', !!viewer?.selecting);
     document.getElementById('pdf-view').hidden = !pages;
-    document.getElementById('pdf-view').classList.toggle('selecting', !!viewer?.selecting);
-    const select = document.getElementById('pdf-select');
-    const edited = !!viewer && !droppedPdf; // boxing now would overwrite what they typed
-    select.hidden = !pages || edited;
-    document.getElementById('pdf-back').hidden = !pages || !edited;
-    select.textContent = viewer?.selecting ? 'Done selecting' : 'Select area';
-    select.setAttribute('aria-pressed', !!viewer?.selecting);
-    document.getElementById('pdf-whole').hidden = !viewer?.areas.length || !!pdfReading || edited;
-    document.getElementById('pdf-hint').hidden = !(pages && viewer.selecting && !edited);
+    document.getElementById('pdf-view').classList.toggle('selecting', choosing && viewer.selecting);
+    document.getElementById('pdf-hint').hidden = !(choosing && viewer.selecting);
     document.getElementById('input').hidden = pages;
     document.getElementById('from').classList.toggle('paging', pages);
     if (pages) {
@@ -2552,12 +2559,63 @@ function showPdfView() {
     }
 }
 
+// Whole document, or only the boxed areas. The boxes are remembered while the
+// whole document is showing
+function setPdfSelecting(on) {
+    if (!viewer || viewer.selecting === on) return;
+    viewer.selecting = on;
+    if (viewer.areas.length) takeAreas(viewer, viewer.areas);
+    else updateBench();
+}
+
+// One side filling the window, for reading. The same elements are enlarged, so
+// boxes and edits carry over
+let expanded = null; // 'from' or 'to'
+
+function openExpanded(side) {
+    const view = document.getElementById('pdf-view');
+    const place = view.scrollHeight ? view.scrollTop / view.scrollHeight : 0;
+    expanded = side;
+    updateBench();
+    view.scrollTop = place * view.scrollHeight;
+    if (viewer) requestAnimationFrame(() => drawNearbyPages(viewer));
+    document.getElementById('expand-close').focus();
+}
+
+function closeExpanded() {
+    if (!expanded) return;
+    const side = expanded;
+    expanded = null;
+    updateBench();
+    if (viewer) requestAnimationFrame(() => drawNearbyPages(viewer));
+    document.getElementById(`expand-${side}`).focus();
+}
+
+function showExpanded(filled) {
+    const hasPages = !!viewer && !viewer.failed;
+    if (expanded && (pdfReading || (!filled && !hasPages) || (expanded === 'from' && !hasPages))) expanded = null;
+    document.getElementById('expand-from').hidden = !hasPages || !!pdfReading || expanded === 'from';
+    document.getElementById('expand-to').hidden = !filled || expanded === 'to';
+    document.getElementById('from').classList.toggle('expanded', expanded === 'from');
+    document.querySelector('.side.to').classList.toggle('expanded', expanded === 'to');
+    document.documentElement.classList.toggle('expanding', !!expanded);
+    document.getElementById('expand-bar').hidden = !expanded;
+    document.getElementById('expand-switch').hidden = !hasPages;
+    document.getElementById('expand-original').setAttribute('aria-pressed', expanded === 'from');
+    document.getElementById('expand-cleaned').setAttribute('aria-pressed', expanded === 'to');
+    const copy = document.getElementById('expand-copy');
+    copy.textContent = copyLabel();
+    copy.disabled = !filled;
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeExpanded(); });
+
 // Outline each selected area on its page, with a button to remove it
 function showAreas(view) {
     for (const box of view.boxes) {
         box.element.querySelectorAll('.pdf-area').forEach(e => e.remove());
         const { width, height } = view.pages[box.n - 1];
-        for (const area of view.areas.filter(a => a.n === box.n)) {
+        for (const area of view.selecting ? view.areas.filter(a => a.n === box.n) : []) {
             const outline = document.createElement('div');
             outline.className = 'pdf-area';
             placeArea(outline, area, width, height);
@@ -2565,7 +2623,7 @@ function showAreas(view) {
             remove.textContent = '×';
             remove.setAttribute('aria-label', `Remove this area on page ${box.n}`);
             remove.onclick = () => takeAreas(view, view.areas.filter(a => a !== area));
-            if (droppedPdf) outline.append(remove);
+            outline.append(remove);
             box.element.append(outline);
         }
     }
@@ -2579,13 +2637,9 @@ function placeArea(element, { x0, y0, x1, y1 }, width, height) {
 // Clean just these areas, or the whole pages again when there are none
 function takeAreas(view, areas) {
     if (viewer !== view || !view.source) return;
-    pdfFill({ ...view.source, areas }, view.numbers);
-}
-
-function toggleAreaSelect() {
-    if (!viewer) return;
-    viewer.selecting = !viewer.selecting;
-    updateBench();
+    view.areas = areas;
+    const shown = view.selecting ? areas.filter(a => !view.numbers || view.numbers.includes(a.n)) : [];
+    pdfFill({ ...view.source, areas: shown }, view.numbers);
 }
 
 // Drag a box on a page. Only while Select area is on, so that scrolling and
@@ -3777,7 +3831,6 @@ function pdfFill(file, numbers) {
     document.getElementById('input').value = result.plain;
     if (viewer?.pages === file.pages) {
         viewer.numbers = numbers;
-        viewer.areas = areas || [];
         viewer.source = droppedPdf;
     }
     pastedHTML = '';

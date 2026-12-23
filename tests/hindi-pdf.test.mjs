@@ -133,8 +133,7 @@ test("the PDF's own text is a click away, and back", async () => {
 
 test('editing the text takes the switch away', async () => {
     await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }]));
-    await page.click('#pdf-as-text');
-    await page.fill('#input', 'something else');
+    await page.evaluate(() => { document.getElementById('input').value = 'something else'; });
     await page.dispatchEvent('#input', 'input');
     const hidden = await page.evaluate(() => document.getElementById('pdf-hindi').classList.contains('hidden'));
     assert.equal(hidden, true);
