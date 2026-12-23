@@ -10,7 +10,7 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 
 ## How It Works
 
-1. **Paste** your text into the input box, or open a PDF file (or drop it on the box)
+1. **Paste** your text into the input box, or pick PDF and open a file (or drop it on the box)
 2. **Pick the source** — Paste Clean auto-detects it, or you can choose manually (Outlook, Gmail, WhatsApp, Word, PDF, Excel, Markdown)
 3. **Pick the destination** — Markdown, Outlook, Gmail, Word, or WhatsApp
 4. **Copy** the cleaned output

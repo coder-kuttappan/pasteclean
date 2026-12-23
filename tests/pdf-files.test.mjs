@@ -85,20 +85,34 @@ test('PDF mode offers to take the file, without the word upload', async () => {
     assert.doesNotMatch(words, /upload/i);
 });
 
-test('the start screen offers Open a PDF before any source is picked, on phones too', async () => {
+test('Open a PDF shows only when PDF is the source, not on the start screen', async () => {
+    const open = page.getByRole('button', { name: 'Open a PDF' });
     for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(size);
         await page.reload();
-        const open = page.getByRole('button', { name: 'Open a PDF' });
-        assert.ok(await open.isVisible(), `visible at ${size.width}px`);
+        assert.equal(await open.isVisible(), false, `hidden on the start screen at ${size.width}px`);
+        await page.evaluate(() => setInputMode('pdf'));
         const chooser = page.waitForEvent('filechooser');
         await open.click();
         assert.equal((await chooser).isMultiple(), false);
     }
-    // Picking another source puts it away
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.evaluate(() => setInputMode('outlook'));
-    assert.equal(await page.locator('#pdf-drop').isVisible(), false);
+});
+
+test('pasting text that looks like it came from a PDF offers Open a PDF, until dismissed', async () => {
+    const open = page.getByRole('button', { name: 'Open a PDF' });
+    await page.evaluate(async () => {
+        const input = document.getElementById('input');
+        input.value = ['The committee met on several occasions during', 'the year to consider the accounts of the', 'society and the report of the auditors on',
+            'those accounts, which were then placed before', 'the members at the annual general meeting.'].join('\n');
+        const data = new DataTransfer();
+        data.setData('text/plain', input.value);
+        input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data }));
+        await new Promise(r => setTimeout(r, 50));
+    });
+    assert.match(await page.locator('#suggestion-text').innerText(), /PDF/);
+    assert.ok(await open.isVisible());
+    await page.getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await open.isVisible(), false);
 });
 
 test('text pasted from a PDF gets a suggestion to open the file itself', async () => {

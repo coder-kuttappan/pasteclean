@@ -515,8 +515,9 @@ function updateBench() {
     if (droppedPdf && document.getElementById('input').value !== droppedPdf.plain) droppedPdf = null;
     if (!droppedPdf && !pdfReading && filled) pdfNote = '';
     setPdfNote(pdfNote);
-    // Open a PDF: on the start screen, in PDF mode, and after pasting text copied from a PDF
-    show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || (sourceIsAutomatic && !filled)));
+    // Open a PDF: in PDF mode, and after pasting text that looks copied from a PDF
+    const pastedPdf = filled && !suggestionDismissed && detectSource(pastedHTML, pastedPlain) === 'pdf';
+    show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || pastedPdf));
     show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1);
     show('pdf-hindi', !!(pdfNote && droppedPdf?.other && !pdfReading));
     if (droppedPdf?.other) document.getElementById('pdf-hindi').textContent = droppedPdf.fixed ? "Show the PDF's own text" : 'Show the rebuilt Hindi';
@@ -820,6 +821,7 @@ function acceptSuggestion() {
 function dismissSuggestion() {
     suggestionDismissed = true;
     hideSuggestionBanner();
+    updateBench();
 }
 
 // ============================================================================
