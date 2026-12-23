@@ -557,3 +557,81 @@ test('a broken file opened after a good one still says why', async () => {
     assert.match(r.status, /couldn't read this PDF/);
     assert.equal(await page.locator('#pdf-status').isVisible(), true);
 });
+
+// Selecting areas. Drags from one point of a page to another, in PDF points
+const drag = async ([x0, y0], [x1, y1], n = 0) => {
+    const el = page.locator('#pdf-view .pdf-page').nth(n);
+    await el.evaluate((e, y) => { const v = document.getElementById('pdf-view'); v.scrollTop = e.offsetTop - v.offsetTop + y * e.clientHeight / 792 - 40; }, y0);
+    const r = await el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left + e.clientLeft, y: b.top + e.clientTop, k: e.clientWidth / 612 }; });
+    await page.mouse.move(r.x + x0 * r.k, r.y + y0 * r.k);
+    await page.mouse.down();
+    await page.mouse.move(r.x + x1 * r.k, r.y + y1 * r.k, { steps: 4 });
+    await page.mouse.up();
+};
+const boxed = () => makePdf([
+    { texts: [...column(72, 100, ['Top paragraph here.']), ...column(72, 200, ['Lower paragraph here.'])] },
+    { texts: column(72, 100, ['Second page words.']) },
+]);
+const state = () => page.evaluate(() => ({ input: document.getElementById('input').value, md: intermediateMarkdown,
+    status: document.getElementById('pdf-status').textContent }));
+const select = async () => { await drawn(); await page.getByRole('button', { name: 'Select area' }).click(); };
+
+test('a box keeps only what is inside it, and more boxes add to it in page order', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 180], [400, 215]);
+    assert.equal((await state()).input, 'Lower paragraph here.');
+    assert.match((await state()).status, /^Showing only the selected area of /);
+    await drag([50, 80], [400, 120]);
+    assert.equal((await state()).input, 'Top paragraph here.\n\nLower paragraph here.');
+    assert.equal(await page.locator('.pdf-area').count(), 2);
+    assert.equal(await page.locator('#pdf-pages').isVisible(), false);
+});
+
+test('a box can be removed, and Use whole document brings everything back', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 80], [400, 120]);
+    await drag([50, 180], [400, 215]);
+    await page.getByRole('button', { name: 'Remove this area on page 1' }).first().click();
+    assert.equal((await state()).input, 'Lower paragraph here.');
+    await page.getByRole('button', { name: 'Use whole document' }).click();
+    assert.match((await state()).input, /Top paragraph[\s\S]*Lower paragraph[\s\S]*Second page/);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+});
+
+test('without Select area a drag does nothing, and an empty box is left out', async () => {
+    await drop(boxed());
+    await drawn();
+    await drag([50, 180], [400, 215]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    await select();
+    await drag([50, 400], [400, 500]);
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.match((await state()).status, /no text I can read inside that box/);
+    assert.match((await state()).input, /Top paragraph/);
+});
+
+test('a box around a table gives just that table', async () => {
+    const rows = [['Item', 'Qty'], ['Pens', '4'], ['Paper', '2']];
+    await drop(makePdf([{ texts: [...column(72, 100, ['Words above the table.']),
+        ...rows.flatMap((r, i) => r.map((text, k) => ({ x: 72 + k * 200, y: 200 + i * 18, text })))] }]));
+    await select();
+    await drag([50, 180], [400, 250]);
+    const { md } = await state();
+    assert.match(md, /\| Pens \| 4 \|/);
+    assert.doesNotMatch(md, /above/);
+});
+
+test('boxes stay when switching to Text and back, and a new file starts clean', async () => {
+    await drop(boxed());
+    await select();
+    await drag([50, 80], [400, 120]);
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
+    await page.getByRole('button', { name: 'Pages' }).click();
+    assert.equal(await page.locator('.pdf-area').count(), 1);
+    await drop(onePage('Fresh file.'));
+    await drawn();
+    assert.equal(await page.locator('.pdf-area').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Use whole document' }).isVisible(), false);
+});

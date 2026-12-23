@@ -101,6 +101,11 @@
         #pdf-view { flex: 1; min-width: 0; overflow: auto; padding: 12px; background: var(--hover); }
         .pdf-page { position: relative; width: 100%; margin: 0 auto 12px; background: #fff; border: 2px solid var(--line); }
         .pdf-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #pdf-view.selecting .pdf-page { cursor: crosshair; touch-action: none; user-select: none; }
+        .pdf-area { position: absolute; border: 2px solid #b3261e; background: rgba(179,38,30,.12); }
+        .pdf-area button { position: absolute; top: -14px; right: -14px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0; background: #b3261e; color: #fff; font-weight: 800; line-height: 1; cursor: pointer; }
+        #pdf-hint { flex-basis: 100%; }
+        #pdf-hint[hidden] { display: none; }
         #pdf-switch { display: inline-flex; gap: 2px; border: 2px solid var(--line); background: var(--line); }
         #pdf-switch[hidden] { display: none; }
         #pdf-switch button { border: 0; background: var(--panel); padding: 3px 12px; font-weight: 600; }
@@ -171,7 +176,7 @@
             .from .under { justify-content: space-between; min-height: 48px; }
             #change-source { display: inline-block; min-height: 44px; }
             .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
-            #pdf-switch button { min-height: 40px; }
+            #pdf-switch button, #pdf-select, #pdf-whole { min-height: 40px; }
             .under label { min-height: 44px; } .under select { height: 40px; }
             .field { height: 190px; } .to .field { height: 300px; }
             .filled .from .field { height: 104px; }
@@ -250,6 +255,9 @@
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
                 <span id="pdf-switch" role="group" aria-label="Show the PDF as" hidden><button id="pdf-as-pages" onclick="setPdfView('pages')">Pages</button><button id="pdf-as-text" onclick="setPdfView('text')">Text</button></span>
+                <button class="text-btn" id="pdf-select" onclick="toggleAreaSelect()" hidden>Select area</button>
+                <button class="text-btn" id="pdf-whole" onclick="takeAreas(viewer, [])" hidden>Use whole document</button>
+                <span id="pdf-hint" hidden>Drag a box around the part you want. Draw more to add them.</span>
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
                 <label id="pdf-pages-wrap" class="hidden">Pages <input id="pdf-pages" type="text" inputmode="numeric" placeholder="all" autocomplete="off" spellcheck="false"> <span id="pdf-pages-count"></span></label>
@@ -529,7 +537,7 @@ function updateBench() {
     // Open a PDF: in PDF mode, and after pasting text that looks copied from a PDF
     const pastedPdf = filled && !suggestionDismissed && detectSource(pastedHTML, pastedPlain) === 'pdf';
     show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || pastedPdf));
-    show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1);
+    show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1 && !droppedPdf.areas?.length);
     showPdfView();
     show('pdf-hindi', !!(pdfNote && droppedPdf?.other && !pdfReading));
     if (droppedPdf?.other) document.getElementById('pdf-hindi').textContent = droppedPdf.fixed ? "Show the PDF's own text" : 'Show the rebuilt Hindi';
@@ -2418,7 +2426,8 @@ let viewer = null; // { file, pages, numbers, mode, doc, task, boxes, seen, queu
 
 function openPdfView(file, pages) {
     closePdfView();
-    viewer = { file, pages, numbers: null, mode: 'pages', boxes: [], queue: Promise.resolve() };
+    viewer = { file, pages, numbers: null, mode: 'pages', boxes: [], queue: Promise.resolve(),
+        areas: [], selecting: false, source: null };
     loadPdfView(viewer);
 }
 
@@ -2454,7 +2463,7 @@ function layOutPdfView(view, numbers) {
         const element = document.createElement('div');
         element.className = 'pdf-page';
         element.style.aspectRatio = `${width} / ${height}`;
-        element.setAttribute('role', 'img');
+        element.setAttribute('role', 'group');
         element.setAttribute('aria-label', `Page ${n}`);
         return { n, element, near: false };
     });
@@ -2474,7 +2483,7 @@ function layOutPdfView(view, numbers) {
 function drawNearbyPages(view) {
     if (!view.doc) return;
     for (const box of view.boxes) {
-        const canvas = box.element.firstChild;
+        const canvas = box.element.querySelector('canvas');
         if (!box.near) {
             if (canvas) { canvas.width = canvas.height = 0; canvas.remove(); box.width = 0; }
             continue;
@@ -2499,7 +2508,8 @@ async function drawPage(view, box) {
     await page.render({ canvas, viewport }).promise;
     page.cleanup();
     if (viewer !== view || !box.near) return;
-    box.element.replaceChildren(canvas);
+    box.element.querySelector('canvas')?.remove();
+    box.element.prepend(canvas); // under the selected areas
     box.width = wide;
 }
 
@@ -2524,10 +2534,101 @@ function showPdfView() {
     document.getElementById('pdf-as-pages').setAttribute('aria-pressed', pages);
     document.getElementById('pdf-as-text').setAttribute('aria-pressed', !pages);
     document.getElementById('pdf-view').hidden = !pages;
+    document.getElementById('pdf-view').classList.toggle('selecting', !!viewer?.selecting);
+    const select = document.getElementById('pdf-select');
+    select.hidden = !pages;
+    select.textContent = viewer?.selecting ? 'Done selecting' : 'Select area';
+    select.setAttribute('aria-pressed', !!viewer?.selecting);
+    document.getElementById('pdf-whole').hidden = !viewer?.areas.length || !!pdfReading;
+    document.getElementById('pdf-hint').hidden = !(pages && viewer.selecting);
     document.getElementById('input').hidden = pages;
     document.getElementById('from').classList.toggle('paging', pages);
-    if (pages) layOutPdfView(viewer, viewer.numbers);
+    if (pages) {
+        layOutPdfView(viewer, viewer.numbers);
+        showAreas(viewer);
+    }
 }
+
+// Outline each selected area on its page, with a button to remove it
+function showAreas(view) {
+    for (const box of view.boxes) {
+        box.element.querySelectorAll('.pdf-area').forEach(e => e.remove());
+        const { width, height } = view.pages[box.n - 1];
+        for (const area of view.areas.filter(a => a.n === box.n)) {
+            const outline = document.createElement('div');
+            outline.className = 'pdf-area';
+            placeArea(outline, area, width, height);
+            const remove = document.createElement('button');
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', `Remove this area on page ${box.n}`);
+            remove.onclick = () => takeAreas(view, view.areas.filter(a => a !== area));
+            outline.append(remove);
+            box.element.append(outline);
+        }
+    }
+}
+
+function placeArea(element, { x0, y0, x1, y1 }, width, height) {
+    Object.assign(element.style, { left: `${x0 / width * 100}%`, top: `${y0 / height * 100}%`,
+        width: `${(x1 - x0) / width * 100}%`, height: `${(y1 - y0) / height * 100}%` });
+}
+
+// Clean just these areas, or the whole pages again when there are none
+function takeAreas(view, areas) {
+    if (viewer !== view || !view.source) return;
+    pdfFill({ ...view.source, areas }, view.numbers);
+}
+
+function toggleAreaSelect() {
+    if (!viewer) return;
+    viewer.selecting = !viewer.selecting;
+    updateBench();
+}
+
+// Drag a box on a page. Only while Select area is on, so that scrolling and
+// swiping work as usual the rest of the time
+document.getElementById('pdf-view').addEventListener('pointerdown', e => {
+    const view = viewer;
+    const element = e.target.closest('.pdf-page');
+    if (!view?.selecting || !element || e.button !== 0 || e.target.closest('button')) return;
+    e.preventDefault();
+    const n = view.boxes.find(b => b.element === element).n;
+    const { width, height } = view.pages[n - 1];
+    const at = event => {
+        const r = element.getBoundingClientRect();
+        const clamp = v => Math.min(1, Math.max(0, v));
+        return [clamp((event.clientX - r.left - element.clientLeft) / element.clientWidth) * width,
+            clamp((event.clientY - r.top - element.clientTop) / element.clientHeight) * height];
+    };
+    const [ax, ay] = at(e);
+    const draft = document.createElement('div');
+    draft.className = 'pdf-area';
+    element.append(draft);
+    element.setPointerCapture(e.pointerId);
+    let area = null;
+    const move = event => {
+        const [bx, by] = at(event);
+        area = { n, x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+        placeArea(draft, area, width, height);
+    };
+    const end = event => {
+        element.removeEventListener('pointermove', move);
+        element.removeEventListener('pointerup', end);
+        element.removeEventListener('pointercancel', end);
+        draft.remove();
+        // A click or a tiny slip is not a selection
+        const px = element.clientWidth / width;
+        if (event.type !== 'pointerup' || !area || (area.x1 - area.x0) * px < 8 || (area.y1 - area.y0) * px < 8) return;
+        if (!pdfItemsIn(view.pages[n - 1].items, area).length) {
+            setPdfNote("There's no text I can read inside that box, so I left it out.");
+            return;
+        }
+        takeAreas(view, [...view.areas, area]);
+    };
+    element.addEventListener('pointermove', move);
+    element.addEventListener('pointerup', end);
+    element.addEventListener('pointercancel', end);
+});
 
 // Redraw at the new size when the window changes
 let pdfResize;
@@ -3420,13 +3521,13 @@ function pdfJoinLines(lines) {
 }
 
 // The whole file, as Markdown for the cleaner and as plain text for the box
-function pdfToText(pages, { keepRepeats = false } = {}) {
+function pdfToText(pages, { keepRepeats = false, bodySize: given } = {}) {
     const laid = pages.map((p, i) => ({ ...pdfPageLines(p), number: p.number ?? i + 1 }));
     const repeated = pdfDropRepeats(laid, keepRepeats);
     // The size most of the text is set in
     const sizes = new Map();
     laid.forEach(p => p.lines.forEach(l => { const s = Math.round(l.size * 2) / 2; sizes.set(s, (sizes.get(s) || 0) + l.text.length); }));
-    const bodySize = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
+    const bodySize = given || [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
 
     const blocks = [];
     const empty = [];
@@ -3511,6 +3612,7 @@ function pdfToText(pages, { keepRepeats = false } = {}) {
         markdown: join(md, together),
         plain: join(plain, k => blocks[k].type === 'list' && blocks[k - 1].type === 'list'),
         pages: pages.length,
+        bodySize,
         emptyPages: empty,
         tables: blocks.filter(b => b.type === 'table').length,
         repeated,
@@ -3596,15 +3698,43 @@ async function openPdf(file) {
     }
 }
 
+// SELECTED AREAS: boxes drawn on the pages, in PDF points from the top left.
+// Only the text inside them is kept, box by box, in page order. A piece of
+// text counts as inside when its middle is
+function pdfItemsIn(items, a) {
+    return items.filter(it => {
+        const x = it.x + it.w / 2, y = it.y - Math.hypot(it.c, it.d) / 2;
+        return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1;
+    });
+}
+
+// Each box is converted on its own, so two boxes never run into one paragraph
+// or one table. Text sizes are judged against the whole pages, so a box around
+// a heading still gives a heading
+function pdfAreasText(file, areas, original) {
+    const items = p => original ? p.original || p.items : p.items;
+    const { bodySize } = pdfToText([...new Set(areas.map(a => a.n))].map(n => ({ ...file.pages[n - 1], items: items(file.pages[n - 1]) })), { keepRepeats: true });
+    const parts = areas.slice().sort((a, b) => a.n - b.n || a.y0 - b.y0 || a.x0 - b.x0).map(a => {
+        const page = file.pages[a.n - 1];
+        return pdfToText([{ ...page, items: pdfItemsIn(items(page), a) }], { keepRepeats: true, bodySize });
+    });
+    const join = key => parts.map(r => r[key]).filter(Boolean).join('\n\n');
+    return { markdown: join('markdown'), plain: join('plain'), tables: parts.reduce((n, r) => n + r.tables, 0),
+        repeated: 0, emptyPages: [], pages: areas.length };
+}
+
 // Put the chosen pages (all when `numbers` is null) in the box. Returns false
 // when they have no text, leaving the box as it was
 function pdfFill(file, numbers) {
     const chosen = numbers ? numbers.map(n => file.pages[n - 1]) : file.pages;
     const opts = { keepRepeats: !!file.keepRepeats };
-    let result = pdfToText(chosen, opts);
+    const areas = file.areas?.length ? file.areas : null;
+    let result = areas ? pdfAreasText(file, areas) : pdfToText(chosen, opts);
     // Rebuilt Hindi: the text exactly as the PDF gave it is kept too, and the
     // box shows whichever the person picked last
-    let other = chosen.some(p => p.original) ? pdfToText(chosen.map(p => ({ ...p, items: p.original || p.items })), opts) : null;
+    let other = !chosen.some(p => p.original) ? null
+        : areas ? pdfAreasText(file, areas, true)
+        : pdfToText(chosen.map(p => ({ ...p, items: p.original || p.items })), opts);
     const fixed = !other || file.fixed !== false;
     if (!fixed) [result, other] = [other, result];
     const scanned = result.emptyPages.map(i => numbers ? numbers[i - 1] : i);
@@ -3623,7 +3753,8 @@ function pdfFill(file, numbers) {
         return false;
     }
     const list = ns => ns.length === 1 ? `Page ${ns[0]} is` : `Pages ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]} are`;
-    const note = [`Read ${file.name}.`];
+    const note = [!areas ? `Read ${file.name}.`
+        : `Showing only the ${areas.length === 1 ? 'selected area' : `${areas.length} selected areas`} of ${file.name}.`];
     if (scanned.length) note.push(`${list(scanned)} probably scanned, with no text I can read, so ${scanned.length === 1 ? "it's" : "they're"} missing here.`);
     if (file.missingCmap) note.push(cjk);
     // The Hindi note comes before the one on headers, so Show them sits by its own sentence
@@ -3634,7 +3765,11 @@ function pdfFill(file, numbers) {
     const first = !droppedPdf || droppedPdf.pages !== file.pages;
     droppedPdf = { ...file, numbers, repeated: result.repeated, plain: result.plain, markdown: result.markdown, other: other && { plain: other.plain, markdown: other.markdown }, fixed };
     document.getElementById('input').value = result.plain;
-    if (viewer?.pages === file.pages) viewer.numbers = numbers;
+    if (viewer?.pages === file.pages) {
+        viewer.numbers = numbers;
+        viewer.areas = areas || [];
+        viewer.source = droppedPdf;
+    }
     pastedHTML = '';
     pastedPlain = result.plain;
     setPdfNote(note.join(' '));
