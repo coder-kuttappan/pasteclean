@@ -2652,7 +2652,9 @@ function pdfDropRepeats(pages, keep = false) {
     return marked.size;
 }
 
-// Simple tables: three or more rows of short pieces lined up in columns
+const PDF_AMOUNT = /^[(+\-–−]?\s*(?:\p{Sc}|Rs\.?)?\s*\d[\d,.]*\s*[%)]?$/u;
+
+// Simple tables: three or more rows of short pieces lined up in columns, or two rows of amounts
 function pdfFindTables(lines, bodySize, pageHeight) {
     const rows = [];
     for (const l of lines.slice().sort((p, q) => p.y - q.y || p.x0 - q.x0)) {
@@ -2674,7 +2676,10 @@ function pdfFindTables(lines, bodySize, pageHeight) {
             break;
         }
         const run = rows.slice(i, j);
-        const table = run.filter(short).length >= 3 && pdfTableCells(run, bodySize, pageHeight);
+        // Two rows are too little to go on, unless all but the labels are amounts
+        const amounts = run.length === 2 && run[0].lines.length === run[1].lines.length && run.every(r =>
+            r.lines.slice().sort((p, q) => p.x0 - q.x0).slice(1).every(l => PDF_AMOUNT.test(l.text)));
+        const table = (run.filter(short).length >= 3 || amounts) && pdfTableCells(run, bodySize, pageHeight);
         if (table) { tables.push(table); i = j; } else i++;
     }
     return tables;
