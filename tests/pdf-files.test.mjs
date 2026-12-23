@@ -702,3 +702,17 @@ test('the page picker is away while selecting areas', async () => {
     await page.getByRole('button', { name: 'Whole document' }).click();
     assert.equal(await page.locator('#pdf-pages').isVisible(), true);
 });
+
+test('the corner button sits on the box and shrinks it again', async () => {
+    await drop(onePage('Corner.'));
+    for (const side of ['from', 'to']) {
+        const button = page.locator(`#expand-${side}`);
+        const box = await page.locator(`.side.${side} .field`).boundingBox();
+        const at = await button.boundingBox();
+        assert.ok(at.y - box.y < 16 && box.x + box.width - (at.x + at.width) < 30, side);
+        await button.click();
+        assert.equal(await button.getAttribute('aria-label'), 'Make smaller');
+        await button.click();
+        assert.equal(await page.locator('#expand-bar').isVisible(), false);
+    }
+});

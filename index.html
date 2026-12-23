@@ -110,9 +110,6 @@
         .switch[hidden], .expand-btn[hidden], #expand-bar[hidden] { display: none; }
         .switch button { border: 0; background: var(--panel); padding: 3px 12px; min-height: 30px; font-weight: 600; }
         .switch button[aria-pressed="true"] { background: #151515; color: var(--on-ink); font-weight: 800; }
-        .under .expand-btn { order: 9; margin-left: auto; min-height: 34px; padding: 3px 12px; border: 2px solid var(--line); background: var(--panel); text-decoration: none; }
-        .under .expand-btn:hover { background: var(--hover); }
-        .under #pdf-line, .under #pdf-hint { order: 10; } /* so Expand stays on the first row */
         html.expanding { overflow: hidden; }
         #expand-bar { position: fixed; inset: 0 0 auto 0; z-index: 30; display: flex; align-items: center; justify-content: flex-end; gap: 10px; height: 64px; padding: 8px 12px; background: var(--panel); border-bottom: 4px solid var(--line); }
         #expand-bar .switch { margin-right: auto; }
@@ -123,6 +120,13 @@
         .bench > .side.expanded #change-source { display: none; }
         .side.expanded .pdf-page { max-width: 1000px; }
         .side.expanded #output-html, .side.expanded #output-text { max-width: 900px; margin: 0 auto; }
+        .field { position: relative; }
+        .expand-btn { position: absolute; top: 8px; right: 20px; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; background: var(--panel); border: 2px solid var(--line); }
+        .expand-btn:hover { background: var(--hover); }
+        .expand-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.5; }
+        .expand-btn .shrink, .expanded .expand-btn .grow { display: none; }
+        .expanded .expand-btn .shrink { display: block; }
+        .side.to .field textarea, .side.to #output-html { padding-right: 62px; } /* clear of the corner button */
         .field textarea::placeholder { color: var(--soft); opacity: 1; }
         .field :focus-visible { outline-offset: -3px; }
         #output-html-wrap { overflow: auto; }
@@ -189,7 +193,8 @@
             .from .under { justify-content: space-between; min-height: 48px; }
             #change-source { display: inline-block; min-height: 44px; }
             .choices button { min-height: 44px; padding: 4px 7px; font-stretch: 80%; font-size: 15px; }
-            .switch button, .under .expand-btn { min-height: 40px; }
+            .switch button { min-height: 40px; }
+            .expand-btn { width: 44px; height: 44px; }
             #expand-bar { gap: 6px; padding: 8px; }
             #expand-bar .big { padding: 6px 10px; font-size: 15px; min-width: 0; }
             .under label { min-height: 44px; } .under select { height: 40px; }
@@ -270,7 +275,6 @@
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
                 <span id="pdf-switch" class="switch" role="group" aria-label="How much of the PDF to clean" hidden><button id="pdf-full" onclick="setPdfSelecting(false)">Whole document</button><button id="pdf-select" onclick="setPdfSelecting(true)">Select area</button></span>
-                <button class="text-btn expand-btn" id="expand-from" onclick="openExpanded('from')" hidden>Expand</button>
                 <span id="pdf-hint" hidden>Drag a box around the part you want. Draw more to add them.</span>
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
@@ -278,7 +282,7 @@
                 <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button><button class="text-btn" id="pdf-repeats" hidden onclick="pdfToggleRepeats()">Show them</button></span>
                 <button class="text-btn hidden" id="pdf-hindi" onclick="swapPdfText()"></button>
             </div>
-            <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea><div id="pdf-view" tabindex="0" role="region" aria-label="Pages of your PDF" hidden></div></div>
+            <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea><div id="pdf-view" tabindex="0" role="region" aria-label="Pages of your PDF" hidden></div><button class="expand-btn" id="expand-from" onclick="expanded ? closeExpanded() : openExpanded('from')" aria-label="Expand" title="Expand" hidden><svg class="grow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><svg class="shrink" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button></div>
             <div class="foot">
                 <p>Your text never leaves this browser. We only count visits. <button class="text-btn" onclick="document.getElementById('proof').showModal()">How do I know?</button></p>
                 <button onclick="clearAll()" class="big">Clear</button>
@@ -297,7 +301,6 @@
                 </div>
             </div>
             <div class="under">
-                <button class="text-btn expand-btn" id="expand-to" onclick="openExpanded('to')" hidden>Expand</button>
                 <div id="font-overrides" class="hidden">
                     <label>Font
                         <select id="font-family" onchange="renderOutput()">
@@ -325,6 +328,7 @@
             <div class="field">
                 <textarea id="output-text" aria-label="Cleaned text" placeholder="Cleaned text appears here..."></textarea>
                 <div id="output-html-wrap" class="hidden"><div id="output-html" class="html-preview" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Cleaned text, editable"></div></div>
+                <button class="expand-btn" id="expand-to" onclick="expanded ? closeExpanded() : openExpanded('to')" aria-label="Expand" title="Expand" hidden><svg class="grow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><svg class="shrink" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
             </div>
             <div class="foot">
                 <div class="kuttappan">
@@ -2603,8 +2607,13 @@ function closeExpanded() {
 function showExpanded(filled) {
     const hasPages = !!viewer && !viewer.failed;
     if (expanded && (pdfReading || (!filled && !hasPages) || (expanded === 'from' && !hasPages))) expanded = null;
-    document.getElementById('expand-from').hidden = !hasPages || !!pdfReading || expanded === 'from';
-    document.getElementById('expand-to').hidden = !filled || expanded === 'to';
+    document.getElementById('expand-from').hidden = !hasPages || !!pdfReading;
+    document.getElementById('expand-to').hidden = !filled && expanded !== 'to';
+    for (const side of ['from', 'to']) {
+        const button = document.getElementById(`expand-${side}`);
+        button.title = expanded === side ? 'Make smaller' : 'Expand';
+        button.setAttribute('aria-label', button.title);
+    }
     document.getElementById('from').classList.toggle('expanded', expanded === 'from');
     document.querySelector('.side.to').classList.toggle('expanded', expanded === 'to');
     document.documentElement.classList.toggle('expanding', !!expanded);
