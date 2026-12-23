@@ -2355,6 +2355,9 @@ function clearAll() {
 // PDF FILES: a dropped PDF still has each word's position and size, which a
 // copy has already thrown away. PDF.js reads them here, in this tab, and is
 // only fetched (from this site) the first time someone drops a PDF.
+// It runs on the page itself, not in a background worker: the security
+// policy at the top of this file covers the page but not a worker, so this
+// keeps PDF.js under it too. The cost is a short pause on long files.
 // ============================================================================
 
 const PDFJS_DIR = 'lib/pdfjs-6.5.438/';
@@ -2364,10 +2367,14 @@ let pdfNote = '';      // what the app says about the last PDF, shown under the 
 let pdfTimeLimit = 90000; // ms before giving up on a file
 
 function loadPdfjs() {
-    pdfjsReady ??= import(`./${PDFJS_DIR}pdf.min.mjs`).then(lib => {
-        lib.GlobalWorkerOptions.workerSrc = new URL(PDFJS_DIR + 'pdf.worker.min.mjs', location.href).href;
-        return lib;
-    }).catch(e => { pdfjsReady = null; throw e; });
+    // Loading the worker's code first makes PDF.js run it on the page instead
+    // of starting a worker
+    pdfjsReady ??= import(`./${PDFJS_DIR}pdf.worker.min.mjs`)
+        .then(() => import(`./${PDFJS_DIR}pdf.min.mjs`))
+        .then(lib => {
+            lib.GlobalWorkerOptions.workerSrc = new URL(PDFJS_DIR + 'pdf.worker.min.mjs', location.href).href;
+            return lib;
+        }).catch(e => { pdfjsReady = null; throw e; });
     return pdfjsReady;
 }
 
@@ -2375,17 +2382,16 @@ function loadPdfjs() {
 // origin, in points) and its size. Nothing else in the file is used.
 async function readPdfPages(data, onPage, limitMs = pdfTimeLimit) {
     const lib = await loadPdfjs();
-    // Character maps for older Chinese, Japanese and Korean fonts come from
-    // this site too, and only when a file needs them
-    const task = lib.getDocument({
-        data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false,
-        cMapUrl: new URL(PDFJS_DIR + 'cmaps/', location.href).href, cMapPacked: true, useWorkerFetch: true,
-    });
+    // No character maps: fetching them is blocked by the security policy, so
+    // text in older Chinese, Japanese and Korean fonts that need one is skipped
+    const task = lib.getDocument({ data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false });
     const read = async () => {
         const doc = await task.promise;
         const pages = [];
         for (let n = 1; n <= doc.numPages; n++) {
             onPage?.(n, doc.numPages);
+            // Let the page show progress (and the time limit run) between pages
+            await new Promise(r => setTimeout(r));
             const page = await doc.getPage(n);
             const view = page.getViewport({ scale: 1 });
             const content = await page.getTextContent();
@@ -2405,7 +2411,8 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit) {
         }
         return pages;
     };
-    // A broken file can keep PDF.js busy for ever: give up after a while
+    // A broken file can keep PDF.js busy for a long time: give up after a while.
+    // This is checked between pages, so a file stuck inside one page still hangs
     let timer;
     const tooSlow = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('too slow'), { name: 'TooSlow' })), limitMs); });
     try {
@@ -2911,6 +2918,7 @@ async function openPdf(file) {
         return;
     }
     show('Reading the PDF…');
+    await new Promise(r => setTimeout(r, 30)); // let that message show before the work starts
     let result;
     try {
         const pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()), (n, total) => {

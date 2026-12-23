@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const TYPES = { bcmap: 'application/octet-stream', html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg', woff2: 'font/woff2', svg: 'image/svg+xml' };
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg', woff2: 'font/woff2', svg: 'image/svg+xml' };
 let server, base, browser, context, page, requests;
 before(async () => {
     server = createServer(async (req, res) => {
@@ -190,10 +190,21 @@ test('stars and underscores in a PDF stay as written', async () => {
     assert.match(await page.locator('#output-text').inputValue(), /file_name_here and 5 \* 3 \* 2/);
 });
 
-test('Chinese in an older font is read, with its character map from this site', async () => {
-    const r = await drop(makePdf([{ texts: [{ x: 72, y: 100, size: 12, text: '中文报告', chinese: true }] }]));
-    assert.equal(r.markdown, '中文报告');
-    assert.ok(requests.some(u => u.startsWith(base) && u.includes('cmaps/')));
+test('PDF.js runs on the page, under its security policy, not in a worker', async () => {
+    await page.evaluate(() => {
+        window.workersStarted = 0;
+        const Real = window.Worker;
+        window.Worker = class extends Real { constructor(...a) { window.workersStarted++; super(...a); } };
+    });
+    const r = await drop(makePdf([{ texts: column(72, 100, ['Read on the page itself.']) }]));
+    assert.equal(r.input, 'Read on the page itself.');
+    assert.equal(await page.evaluate(() => window.workersStarted), 0);
+});
+
+test('text in an older Chinese font is skipped quietly, and nothing is fetched for it', async () => {
+    const r = await drop(makePdf([{ texts: [...column(72, 80, ['English text on the same page.']), { x: 72, y: 120, size: 12, text: '中文报告', chinese: true }] }]));
+    assert.equal(r.input, 'English text on the same page.');
+    assert.equal(requests.filter(u => u.includes('cmaps')).length, 0);
     assert.deepEqual(requests.filter(u => !u.startsWith(base)), []);
 });
 
@@ -219,16 +230,6 @@ test('a file that is not a PDF is turned away kindly', async () => {
 test('a broken PDF says what to do instead', async () => {
     const r = await drop(Buffer.from('%PDF-1.4 this is not really a PDF'), 'broken.pdf');
     assert.match(r.status, /couldn't read this PDF/);
-});
-
-test('a file that keeps the reader busy is given up on, with a way forward', async () => {
-    // A font whose width table claims an absurd range of characters
-    const pdf = makePdf([{ texts: column(72, 100, ['x']) }]).toString('latin1')
-        .replace('/Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding', '/Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /W [9007199254740992 9007199254740992 500] /CIDToGIDMap /Identity >>]');
-    await page.evaluate(() => { pdfTimeLimit = 3000; });
-    const r = await drop(Buffer.from(pdf.replace(/xref[\s\S]*$/, 'trailer\n<< /Root 1 0 R >>\n%%EOF\n'), 'latin1'), 'slow.pdf');
-    assert.match(r.status, /taking too long to read/);
-    assert.equal(r.input, '');
 });
 
 test('editing the text, pasting or clearing forgets the file', async () => {
