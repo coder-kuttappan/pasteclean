@@ -97,6 +97,14 @@
         .field { border-top: 2px solid var(--line); height: clamp(260px, calc(100vh - 420px), 620px); display: flex; }
         .field textarea, .field #output-html-wrap { width: 100%; height: 100%; }
         .field textarea { display: block; resize: none; border: 0; border-radius: 0; background: transparent; padding: 14px 16px; line-height: 1.55; }
+        .field [hidden] { display: none; }
+        #pdf-view { flex: 1; min-width: 0; overflow: auto; padding: 12px; background: var(--hover); }
+        .pdf-page { position: relative; width: 100%; margin: 0 auto 12px; background: #fff; border: 2px solid var(--line); }
+        .pdf-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #pdf-switch { display: inline-flex; gap: 2px; border: 2px solid var(--line); background: var(--line); }
+        #pdf-switch[hidden] { display: none; }
+        #pdf-switch button { border: 0; background: var(--panel); padding: 3px 12px; font-weight: 600; }
+        #pdf-switch button[aria-pressed="true"] { background: #151515; color: var(--on-ink); }
         .field textarea::placeholder { color: var(--soft); opacity: 1; }
         .field :focus-visible { outline-offset: -3px; }
         #output-html-wrap { overflow: auto; }
@@ -166,6 +174,7 @@
             .under label { min-height: 44px; } .under select { height: 40px; }
             .field { height: 190px; } .to .field { height: 300px; }
             .filled .from .field { height: 104px; }
+            .filled .from.paging .field { height: 320px; }
             .from .foot { min-height: 0; padding: 8px 12px; } .from .foot .big { min-height: 44px; }
             .to .foot { flex-direction: column; align-items: stretch; padding: 12px; }
             .to .big { margin-left: 0; }
@@ -239,13 +248,14 @@
                     <button class="text-btn" onclick="acceptSuggestion()" id="suggestion-accept">Switch</button>
                     <button class="text-btn" onclick="dismissSuggestion()">Dismiss</button>
                 </span>
+                <span id="pdf-switch" role="group" aria-label="Show the PDF as" hidden><button id="pdf-as-pages" onclick="setPdfView('pages')">Pages</button><button id="pdf-as-text" onclick="setPdfView('text')">Text</button></span>
                 <span id="pdf-drop" class="hidden"><button class="text-btn" id="pdf-open" onclick="document.getElementById('pdf-file').click()">Open a PDF</button> It stays on your computer.</span>
                 <input type="file" id="pdf-file" accept=".pdf,application/pdf" hidden>
                 <label id="pdf-pages-wrap" class="hidden">Pages <input id="pdf-pages" type="text" inputmode="numeric" placeholder="all" autocomplete="off" spellcheck="false"> <span id="pdf-pages-count"></span></label>
                 <span id="pdf-line" hidden><span id="pdf-status" role="status"></span><button class="text-btn" id="pdf-cancel" hidden onclick="cancelPdf()">Cancel</button><button class="text-btn" id="pdf-repeats" hidden onclick="pdfToggleRepeats()">Show them</button></span>
                 <button class="text-btn hidden" id="pdf-hindi" onclick="swapPdfText()"></button>
             </div>
-            <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea></div>
+            <div class="field"><textarea id="input" aria-label="Text to clean" placeholder="Paste your text here..."></textarea><div id="pdf-view" tabindex="0" role="region" aria-label="Pages of your PDF" hidden></div></div>
             <div class="foot">
                 <p>Your text never leaves this browser. We only count visits. <button class="text-btn" onclick="document.getElementById('proof').showModal()">How do I know?</button></p>
                 <button onclick="clearAll()" class="big">Clear</button>
@@ -519,6 +529,7 @@ function updateBench() {
     const pastedPdf = filled && !suggestionDismissed && detectSource(pastedHTML, pastedPlain) === 'pdf';
     show('pdf-drop', !pdfReading && !droppedPdf && (currentInputMode === 'pdf' || pastedPdf));
     show('pdf-pages-wrap', !!droppedPdf && droppedPdf.pages.length > 1);
+    showPdfView();
     show('pdf-hindi', !!(pdfNote && droppedPdf?.other && !pdfReading));
     if (droppedPdf?.other) document.getElementById('pdf-hindi').textContent = droppedPdf.fixed ? "Show the PDF's own text" : 'Show the rebuilt Hindi';
     document.getElementById('input').placeholder = currentInputMode === 'pdf'
@@ -2354,6 +2365,7 @@ function copyLabel() {
 
 function clearAll() {
     cancelPdf(true);
+    closePdfView();
     document.getElementById('input').value = '';
     droppedPdf = null;
     pdfNote = '';
@@ -2395,6 +2407,149 @@ function loadPdfjs() {
         }).catch(e => { pdfjsReady = null; throw e; });
     return pdfjsReady;
 }
+
+// THE PAGES, SHOWN. The left box shows the PDF as it looks, with a switch to
+// the text taken from it (which stays in the textarea either way). Drawing uses
+// its own copy of the file, opened with the fonts on, and only the pages near
+// the screen are drawn. `viewer` outlives droppedPdf: fixing a word in Text
+// must not throw the pages away. A new paste, another file or Clear does.
+let viewer = null; // { file, pages, numbers, mode, doc, task, boxes, seen, queue, failed }
+
+function openPdfView(file, pages) {
+    closePdfView();
+    viewer = { file, pages, numbers: null, mode: 'pages', boxes: [], queue: Promise.resolve() };
+    loadPdfView(viewer);
+}
+
+async function loadPdfView(view) {
+    try {
+        const lib = await loadPdfjs();
+        const data = new Uint8Array(await view.file.arrayBuffer());
+        if (viewer !== view) return;
+        class NoDownloads { async fetch() { throw new Error('Nothing is downloaded for a PDF'); } }
+        view.task = lib.getDocument({ data, isEvalSupported: false, useSystemFonts: true, useWasm: false, enableXfa: false,
+            stopAtErrors: false, useWorkerFetch: false, BinaryDataFactory: NoDownloads });
+        const doc = await view.task.promise;
+        if (viewer !== view) return;
+        view.doc = doc;
+        drawNearbyPages(view);
+    } catch {
+        if (viewer !== view) return;
+        view.failed = true; // the text is already there, so fall back to it
+        view.mode = 'text';
+        updateBench();
+    }
+}
+
+// One empty sheet per chosen page, the right shape before anything is drawn
+function layOutPdfView(view, numbers) {
+    const key = String(numbers || 'all');
+    if (view.laidOut === key) return;
+    view.laidOut = key;
+    view.seen?.disconnect();
+    const root = document.getElementById('pdf-view');
+    view.boxes = (numbers || view.pages.map(p => p.number)).map(n => {
+        const { width, height } = view.pages[n - 1];
+        const element = document.createElement('div');
+        element.className = 'pdf-page';
+        element.style.aspectRatio = `${width} / ${height}`;
+        element.setAttribute('role', 'img');
+        element.setAttribute('aria-label', `Page ${n}`);
+        return { n, element, near: false };
+    });
+    root.replaceChildren(...view.boxes.map(b => b.element));
+    root.scrollTop = 0;
+    view.seen = new IntersectionObserver(entries => {
+        for (const e of entries) {
+            const box = view.boxes.find(b => b.element === e.target);
+            if (box) box.near = e.isIntersecting;
+        }
+        drawNearbyPages(view);
+    }, { root, rootMargin: '300px' });
+    view.boxes.forEach(b => view.seen.observe(b.element));
+}
+
+// Draw the pages on or near the screen, one at a time, and drop the far ones
+function drawNearbyPages(view) {
+    if (!view.doc) return;
+    for (const box of view.boxes) {
+        const canvas = box.element.firstChild;
+        if (!box.near) {
+            if (canvas) { canvas.width = canvas.height = 0; canvas.remove(); box.width = 0; }
+            continue;
+        }
+        view.queue = view.queue.then(() => drawPage(view, box)).catch(() => {});
+    }
+}
+
+async function drawPage(view, box) {
+    const wide = box.element.clientWidth;
+    // Skip pages that left the screen, or are already drawn at this width
+    if (viewer !== view || !box.near || !wide || box.width === wide) return;
+    const page = await view.doc.getPage(box.n);
+    const natural = page.getViewport({ scale: 1 });
+    // Sharp on dense screens, but never a huge canvas
+    const scale = Math.min(wide * Math.min(devicePixelRatio || 1, 2) / natural.width,
+        Math.sqrt(4e6 / (natural.width * natural.height)));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    page.cleanup();
+    if (viewer !== view || !box.near) return;
+    box.element.replaceChildren(canvas);
+    box.width = wide;
+}
+
+function closePdfView() {
+    if (!viewer) return;
+    viewer.seen?.disconnect();
+    viewer.task?.destroy();
+    viewer = null;
+    document.getElementById('pdf-view').replaceChildren();
+}
+
+function setPdfView(mode) {
+    if (!viewer) return;
+    viewer.mode = mode;
+    updateBench();
+}
+
+// Show the pages or the text, whichever is picked
+function showPdfView() {
+    const pages = !!viewer && !pdfReading && viewer.mode === 'pages';
+    document.getElementById('pdf-switch').hidden = !viewer || !!pdfReading || !!viewer.failed;
+    document.getElementById('pdf-as-pages').setAttribute('aria-pressed', pages);
+    document.getElementById('pdf-as-text').setAttribute('aria-pressed', !pages);
+    document.getElementById('pdf-view').hidden = !pages;
+    document.getElementById('input').hidden = pages;
+    document.getElementById('from').classList.toggle('paging', pages);
+    if (pages) layOutPdfView(viewer, viewer.numbers);
+}
+
+// Redraw at the new size when the window changes
+let pdfResize;
+window.addEventListener('resize', () => {
+    clearTimeout(pdfResize);
+    pdfResize = setTimeout(() => { if (viewer) drawNearbyPages(viewer); }, 200);
+});
+
+// With the pages showing there's no text box to paste into, so a paste is
+// taken here and starts afresh, as if the box had been empty
+document.addEventListener('paste', e => {
+    if (!viewer || document.getElementById('pdf-view').hidden || e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    const html = e.clipboardData?.getData('text/html') || '';
+    const plain = e.clipboardData?.getData('text/plain') || '';
+    if (!plain && !html) return;
+    e.preventDefault();
+    closePdfView();
+    const input = document.getElementById('input');
+    input.value = plain;
+    droppedPdf = null;
+    updateBench(); // brings the text box back
+    takePaste(html, plain);
+});
 
 // Every piece of text on every page, with its place on the page (top-left
 // origin, in points) and its size. Nothing else in the file is used.
@@ -3401,6 +3556,7 @@ async function openPdf(file) {
     const reading = pdfReading = { name: file.name, stop: {} };
     const current = () => pdfReading === reading;
     setPdfNote('Reading the PDF…');
+    closePdfView();
     updateBench();
     await new Promise(r => setTimeout(r, 30)); // let that message show before the work starts
     let pages;
@@ -3428,6 +3584,7 @@ async function openPdf(file) {
     pdfReading = null;
     document.getElementById('pdf-pages').value = '';
     document.getElementById('pdf-pages-count').textContent = `of ${pages.length}`;
+    openPdfView(file, pages);
     if (!pdfFill({ name: file.name, pages, missingCmap: pages.missingCmap }, null)) updateBench();
 }
 
@@ -3469,9 +3626,11 @@ function pdfFill(file, numbers) {
     const first = !droppedPdf || droppedPdf.pages !== file.pages;
     droppedPdf = { ...file, numbers, repeated: result.repeated, plain: result.plain, markdown: result.markdown, other: other && { plain: other.plain, markdown: other.markdown }, fixed };
     document.getElementById('input').value = result.plain;
+    if (viewer?.pages === file.pages) viewer.numbers = numbers;
     pastedHTML = '';
     pastedPlain = result.plain;
     setPdfNote(note.join(' '));
+    updateBench();
     if (first) {
         incrementPasteCounter();
         setInputMode('pdf', { automatic: true });
@@ -3586,12 +3745,15 @@ function renderPasteCounter() {
 const inputEl = document.getElementById('input');
 
 inputEl.addEventListener('paste', (e) => {
-    cancelPdf(true); // a file still being read must not replace this paste
     const clipboardData = e.clipboardData || window.clipboardData;
-    if (clipboardData) {
-        pastedHTML = clipboardData.getData('text/html') || '';
-        pastedPlain = clipboardData.getData('text/plain') || '';
-    }
+    closePdfView();
+    takePaste(clipboardData?.getData('text/html') || '', clipboardData?.getData('text/plain') || '');
+});
+
+function takePaste(html, plain) {
+    cancelPdf(true); // a file still being read must not replace this paste
+    pastedHTML = html;
+    pastedPlain = plain;
     // Reset suggestion state on every new paste so auto-detect runs fresh
     suggestionDismissed = false;
     suggestedMode = null;
@@ -3600,13 +3762,14 @@ inputEl.addEventListener('paste', (e) => {
     setTimeout(() => {
         if (!autoSwitchSource()) runPipeline();
     }, 10);
-});
+}
 
 inputEl.addEventListener('input', (e) => {
     if (e.inputType === 'insertFromPaste') return; // the paste handler runs next
     cancelPdf(true);
     // If input was cleared, reset HTML state so stale data doesn't linger
     if (!inputEl.value.trim()) {
+        closePdfView();
         pastedHTML = '';
         pastedPlain = '';
         suggestionDismissed = false;

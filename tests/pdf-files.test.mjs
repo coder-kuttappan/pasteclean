@@ -464,3 +464,77 @@ test('two short lines in two columns of words are not turned into a table', asyn
     const r = await drop(makePdf([{ texts: [...row(300, 'Our office', 'Your details'), ...row(316, 'Main Road', 'Name and date')] }]));
     assert.doesNotMatch(r.markdown, /\|/);
 });
+
+// The pages of the PDF, shown in the left box
+const ink = () => page.evaluate(() => [...document.querySelectorAll('#pdf-view canvas')].map(c =>
+    c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 4 === 0 && v < 100).length));
+const drawn = () => page.waitForSelector('#pdf-view canvas');
+const onePage = text => makePdf([{ texts: column(72, 100, [text]) }]);
+const pasteOn = (selector, text) => page.evaluate(([selector, text]) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, [selector, text]);
+
+test('the left box shows the PDF page itself, with nothing blocked or fetched elsewhere', async () => {
+    await page.evaluate(() => { window.blocked = []; document.addEventListener('securitypolicyviolation', e => blocked.push(e.violatedDirective)); });
+    await drop(onePage('Words drawn on the page.'));
+    await drawn();
+    assert.ok((await ink())[0] > 50);
+    assert.equal(await page.locator('#input').isVisible(), false);
+    assert.equal(await page.getByRole('button', { name: 'Pages' }).getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await page.evaluate(() => blocked), []);
+    assert.deepEqual(requests.filter(u => !u.startsWith(base) && !u.startsWith('data:')), []);
+});
+
+test('Text shows the words, and editing them keeps the pages to go back to', async () => {
+    await drop(onePage('A word to fix.'));
+    await page.getByRole('button', { name: 'Text' }).click();
+    assert.equal(await page.locator('#input').inputValue(), 'A word to fix.');
+    await page.locator('#input').pressSequentially(' More.');
+    assert.match(await page.evaluate(() => intermediateMarkdown), /More/);
+    await page.getByRole('button', { name: 'Pages' }).click();
+    await drawn();
+});
+
+test('pasting over the pages replaces the file, and Clear removes them', async () => {
+    await drop(onePage('From the file.'));
+    await drawn();
+    await pasteOn('#pdf-view', 'something new');
+    await page.waitForFunction(() => intermediateMarkdown.includes('something new'));
+    assert.equal(await page.locator('#input').inputValue(), 'something new');
+    assert.equal(await page.locator('#pdf-switch').isVisible(), false);
+    assert.equal(await page.locator('#pdf-view canvas').count(), 0);
+    await drop(onePage('Again.'));
+    await drawn();
+    await page.evaluate(() => clearAll());
+    assert.equal(await page.locator('#pdf-switch').isVisible(), false);
+    assert.equal(await page.locator('#pdf-view').isVisible(), false);
+    assert.equal(await page.locator('#input').isVisible(), true);
+});
+
+test('a second file replaces the pages of the first', async () => {
+    await drop(makePdf([{ texts: column(72, 100, ['One.']) }, { texts: column(72, 100, ['Two.']) }]), 'a.pdf');
+    await drop(onePage('Only this.'), 'b.pdf');
+    await drawn();
+    assert.equal(await page.locator('#pdf-view .pdf-page').count(), 1);
+});
+
+test('a long PDF draws only the pages near the screen, and follows the page picker', async () => {
+    await drop(makePdf(Array.from({ length: 30 }, (_, i) => ({ texts: column(72, 300, [`Words on sheet ${'abcdefghij'[i % 10]}${i}.`]) }))));
+    await drawn();
+    assert.equal(await page.locator('#pdf-view .pdf-page').count(), 30);
+    await page.waitForTimeout(500);
+    assert.ok(await page.locator('#pdf-view canvas').count() < 6);
+    await page.locator('#pdf-pages').fill('7-8');
+    assert.deepEqual(await page.locator('#pdf-view .pdf-page').evaluateAll(all => all.map(e => e.ariaLabel)), ['Page 7', 'Page 8']);
+    await drawn();
+});
+
+test('on a phone the pages get a usable height', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await drop(onePage('Small screen.'));
+    await drawn();
+    assert.ok((await page.locator('#pdf-view').boundingBox()).height >= 300);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
