@@ -48,6 +48,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - PDF line breaks and hyphenation artifacts
 - PDF files you open: columns, headings, lists, simple tables, and repeated headers, footers and page numbers, worked out from where each word sits on the page. Pick pages (such as 2-5) on long files
 - Broken Hindi text in PDF files (court orders above all): the old Kruti Dev and DevLys fonts, and Lohit fonts with a broken text map, rebuilt from the letter shapes. The PDF's own text is a click away
+- Broken Malayalam text in PDF files (Kerala PSC notices and bulletins above all): the free Meera font as LibreOffice saves it, rebuilt from the letter shapes, and the old ML-TT fonts (ML-Revathi, ML-Indulekha and the like). The PDF's own text is a click away
 - Marketing email layout tables and tracking pixels
 - Mojibake (UTF-8 decoded as Windows-1252)
 - Zero-width characters, non-breaking spaces, extra whitespace
