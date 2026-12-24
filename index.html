@@ -2800,27 +2800,32 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
 // BROKEN HINDI TEXT. Many Hindi PDFs (court orders above all) copy out as
 // garbage, though they print fine. Two kinds are rebuilt here:
 // - Old fonts, Kruti Dev and DevLys: the PDF stores Latin keystrokes, which
-//   are turned into Unicode Hindi.
+//   are turned into Unicode Hindi. Aryan2 (Government of India budget papers)
+//   stores pieces of letters as Latin-1 characters, rebuilt the same way.
 // - Lohit fonts whose text map is broken: each letter is named by its shape
 //   instead, from a table made from the free (OFL) Lohit fonts.
 // Other Hindi fonts (Mangal and the like) are left exactly as the PDF gives them.
 // The tables are fetched from this site only when a PDF needs them.
 // ----------------------------------------------------------------------------
 
-const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys/i;
+const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys|aryan ?[23]/i;
+const HINDI_ARYAN_FONT = /aryan ?[23]/i;
 const HINDI_LOHIT_FONT = /lohit/i;
 const HINDI_OTHER_FONT = /mangal|kokila|nirmala|aparajita|utsaah|chanakya|shree|walkman|akruti|aps-?dv|noto ?(?:sans|serif) ?deva|sanskrit/i;
 // Text that is worth a closer look: Hindi letters (or the Ethiopic letters
 // that broken Lohit maps produce), or keystrokes typed for Kruti Dev
 const HINDI_HINT = /[\u0900-\u097F\u1200-\u137F]/;
 const HINDI_KRUTI_HINT = /[a-zA-Z\u00C0-\u00FF][;{\[][a-zA-Z]|[a-zA-Z]kZ\b|(?<![\w'’])(?:ds|dh|dk|gS|esa|vkSj|dks|rFkk|fd)(?![\w'’])/g;
+// Aryan2's letter pieces: a stem "É" next to another Latin-1 character
+const HINDI_ARYAN_HINT = /[\u00A0-\u00FFa-zA-Z{|]É|É[\u00C0-\u00FF]/g;
 let hindiTablesReady = null;
 
 function loadHindiTables() {
     hindiTablesReady ??= Promise.all([
         import('./lib/legacy-fonts-to-unicode-1.0.0/krutidev.js'),
         import('./lib/hindi-lohit-shapes.js'),
-    ]).then(([kruti, shapes]) => ({ kruti, shapes: shapes.default }))
+        import('./lib/hindi-aryan2.js'),
+    ]).then(([kruti, shapes, aryan]) => ({ kruti, shapes: shapes.default, aryan }))
         .catch(e => { hindiTablesReady = null; throw e; });
     return hindiTablesReady;
 }
@@ -3072,7 +3077,7 @@ function hindiReader() {
         if (!fonts.has(f.id)) {
             const kind = HINDI_OLD_FONT.test(f.name) ? 'old' : HINDI_LOHIT_FONT.test(f.name) ? 'lohit'
                 : HINDI_OTHER_FONT.test(f.name) ? 'other' : 'plain';
-            const info = { kind, name: f.name.replace(/^[A-Z]{6}\+/, '') };
+            const info = { kind, name: f.name.replace(/^[A-Z]{6}\+/, ''), aryan: HINDI_ARYAN_FONT.test(f.name) };
             if (kind === 'lohit') {
                 const keys = f.data ? hindiFontShapes(f.data) : null;
                 const cache = new Map();
@@ -3088,7 +3093,8 @@ function hindiReader() {
 
     async function repair(lib, page, view, items) {
         const text = items.map(it => it.str).join(' ');
-        if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3)) return null;
+        if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3
+            || (text.match(HINDI_ARYAN_HINT) || []).length >= 5)) return null;
         let tables;
         try { tables = await loadHindiTables(); } catch { return { found: { unloaded: true, other: [], skipped: [] } }; }
         const glyphs = hindiPageGlyphs(lib, page, await page.getOperatorList())
@@ -3146,7 +3152,10 @@ function hindiReader() {
             if (word?.g.length) words.push(word);
             for (const w of words) {
                 let str;
-                if (w.info.kind === 'old') {
+                if (w.info.kind === 'old' && w.info.aryan) {
+                    str = tables.aryan.toUnicode(w.g.map(g => g.uni).join(''));
+                    found.old++;
+                } else if (w.info.kind === 'old') {
                     // Word turns a straight apostrophe into a curly one, which Kruti Dev reads as another letter
                     str = tables.kruti.toUnicode(w.g.map(g => g.uni).join('').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"'));
                     found.old++;

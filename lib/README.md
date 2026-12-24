@@ -10,3 +10,4 @@ Unmodified copies, kept here so the page loads no code from other sites.
 Made here, not copied:
 
 - `hindi-lohit-shapes.js`: the shapes of the Lohit fonts' letters, made by `tools/hindi/make-table.mjs` from the Lohit fonts (SIL Open Font License 1.1, https://pagure.io/lohit). Loaded with `krutidev.js`.
+- `hindi-aryan2.js`: turns the Aryan2 font's Latin-1 characters into Unicode Hindi, MIT. The table was read from public budget PDFs (see `tools/hindi/ARYAN2.md`). Loaded with `krutidev.js`.

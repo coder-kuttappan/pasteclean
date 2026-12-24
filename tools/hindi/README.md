@@ -9,6 +9,9 @@ in `index.html`):
   `lib/legacy-fonts-to-unicode-1.0.0/`.
 - **Lohit fonts whose text map is broken** (LibreOffice exports). Each glyph
   is named by its outline instead, looked up in `lib/hindi-lohit-shapes.js`.
+- **Aryan2** (Government of India budget papers). The PDF stores pieces of
+  letters as Latin-1 characters; `lib/hindi-aryan2.js` rebuilds them. How its
+  table was made, with sources and scores: `ARYAN2.md`.
 
 Other Hindi fonts, Mangal and the like, are detected and left as they are.
 
