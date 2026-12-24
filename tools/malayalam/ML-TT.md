@@ -51,7 +51,18 @@ share of OCR's words found in the text, order ignored, is the better measure.
 | P22 | 2021 | 3,863 | 0% | 94% | 9% |
 | P24 | 2017 | 2,194 | 0% | 89% | 31% |
 
-HELDOUT
+P23 (2014) is left out: its pages 3 to 5 are tables OCR can't read.
+
+Three bulletins that weren't used to build the table:
+
+| File | Year | OCR words | Found before | Found after | Letters wrong after |
+|---|---|---|---|---|---|
+| P19 | 2021 | 2,388 | 0% | 92% | 22% |
+| P18 | 2014 | 2,478 | 0% | 62% | 44% |
+| P17 | 2014 | 267 | 0% | 71% | 56% |
+
+P18 sets part of its Malayalam in another old font, named Kerala, whose
+layout differs and isn't converted; P17's pages are mostly tables in Courier.
 
 Most words that aren't found are OCR's mistakes (it reads റാങ്ക് as റാങ്ക
 and തീയതി as തിയതി); the rebuilt text reads them right.
@@ -59,5 +70,6 @@ and തീയതി as തിയതി); the rebuilt text reads them right.
 ## Known gaps
 
 - A few words are split where the PDF puts a gap inside them.
-- DBI-Kerala and other fonts with too few characters in these files to check
-  aren't converted.
+- The old font named Kerala (2014 bulletins) has another layout and isn't
+  converted. DBI-Kerala and other fonts with too few characters in these files
+  to check aren't either.

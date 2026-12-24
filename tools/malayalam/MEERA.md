@@ -59,7 +59,12 @@ letters.
 | P37 | 2024 | 7,791 | 24.0% | 2.3% | 22% / 94% |
 | P39 | 2026 | 375 | 19.2% | 1.3% | 28% / 96% |
 
-HELDOUT
+Two notices that weren't used to build the table:
+
+| File | Year | Letters | Wrong before | Wrong after | OCR words found, before / after |
+|---|---|---|---|---|---|
+| H10 | 2026 | 524 | 27.1% | 1.0% | 17% / 93% |
+| P30 | 2025 | 2,123 | 23.4% | 3.4% | 25% / 92% |
 
 P34 and P35 copy out correctly in some PDF readers, which use a second text
 layer LibreOffice adds (ActualText); PDF.js doesn't read that layer, so in
