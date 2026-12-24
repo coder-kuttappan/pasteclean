@@ -2752,10 +2752,10 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
         // Keeps each font's name and file, for rebuilding broken Hindi text
         fontExtraProperties: true });
     const hindi = hindiReader();
-    const malayalam = malayalamReader();
     const read = async () => {
         const doc = await task.promise;
         const pages = [];
+        const malayalam = malayalamReader();
         for (let n = 1; n <= doc.numPages; n++) {
             onPage?.(n, doc.numPages);
             // Let the page show progress (and the time limit and Cancel run) between pages
