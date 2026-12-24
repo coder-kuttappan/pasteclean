@@ -112,6 +112,10 @@ export const CASES = [
         expect: { inOrder: ['Read the', 'setup guide', 'first.'], links: ['https://example.com/guide'] } },
     { name: 'A single copied email link keeps its address', html: `<meta charset='utf-8'><a href="mailto:help@example.com">Write to support</a>`, plain: 'Write to support',
         expect: { inOrder: ['Write to support'], links: ['mailto:help@example.com'] } },
+    { name: 'A copied link whose words are its address is not written twice', html: `<meta charset='utf-8'><a href="https://example.com/files/q3_report">https://example.com/files/q3_report</a>`, plain: 'https://example.com/files/q3_report',
+        expect: { inOrder: ['https://example.com/files/q3_report'], links: ['https://example.com/files/q3_report'], absent: ['q3_report ('] } },
+    { name: 'An email link whose words are the address is not written twice', html: '<div dir="ltr"><div>Write to <a href="mailto:help@example.com">help@example.com</a> for a copy.</div><div>Thanks</div></div>',
+        expect: { inOrder: ['Write to', 'help@example.com', 'for a copy.'], links: ['mailto:help@example.com'], absent: ['help@example.com (', 'help@example.com (mailto'], skip: ['markdown'] } },
     // ---- Plain text ----
     { name: 'Plain text lines', plain: 'Ship to:\nAsha Menon\n12 Lake Road\nKochi 682001',
         expect: { inOrder: ['Ship to:', 'Asha Menon', '12 Lake Road', 'Kochi 682001'], separateLines: [['Ship to:', 'Asha Menon'], ['Asha Menon', '12 Lake Road']] } },

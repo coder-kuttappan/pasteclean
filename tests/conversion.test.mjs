@@ -62,7 +62,9 @@ const convert = c => page.evaluate(async ({ html, plain }) => {
                 cells: rows.flat().length,
                 quote: /^>/m.test(t),
                 rows,
-                links: t.match(/(?:https?:\/\/|mailto:)[^\s)\]>]+/g) || [],
+                // An email address written out counts as its mailto: link
+                links: [...(t.match(/(?:https?:\/\/|mailto:)[^\s)\]>]+/g) || []),
+                    ...(t.match(/(?<![\w.:/+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(e => 'mailto:' + e)],
             };
         }
     }
