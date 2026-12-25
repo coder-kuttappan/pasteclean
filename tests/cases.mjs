@@ -10,6 +10,7 @@
 //   depth          minimum list nesting depth (not WhatsApp, which flattens)
 //   cells          minimum table cells (not WhatsApp)
 //   quote          the quote must survive
+//   links          link addresses that must survive (as links, or written out in text)
 //   mode           the source auto-detect should pick
 // todo: why the case still fails; remove it with the fix.
 
@@ -110,6 +111,17 @@ export const CASES = [
     { name: 'Google Docs headings, nested list and table', html: `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b3c4d-7fff-1234"><h2 dir="ltr"><span style="font-size:16pt;font-family:Arial;font-weight:400;">Meeting notes</span></h2><p dir="ltr"><span style="font-weight:700;">Attendees:</span><span style="font-weight:400;"> Leela, Mohan</span></p><ul><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>Ship v2</span></p></li><ul><li dir="ltr" aria-level="2"><p dir="ltr" role="presentation"><span>Fix login bug</span></p></li></ul><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>Update docs</span></p></li></ul><br><div dir="ltr" align="left"><table style="border:none;border-collapse:collapse;"><colgroup><col width="200"><col width="200"></colgroup><tbody><tr><td style="border-left:solid #000000 1pt;border-right:solid #000000 1pt;border-bottom:solid #000000 1pt;border-top:solid #000000 1pt;vertical-align:top;padding:5pt"><p dir="ltr"><span>Task</span></p></td><td style="border-left:solid #000000 1pt;border-right:solid #000000 1pt;border-bottom:solid #000000 1pt;border-top:solid #000000 1pt;vertical-align:top;padding:5pt"><p dir="ltr"><span>Owner</span></p></td></tr><tr><td style="border-left:solid #000000 1pt;border-right:solid #000000 1pt;border-bottom:solid #000000 1pt;border-top:solid #000000 1pt;vertical-align:top;padding:5pt"><p dir="ltr"><span>Docs</span></p></td><td style="border-left:solid #000000 1pt;border-right:solid #000000 1pt;border-bottom:solid #000000 1pt;border-top:solid #000000 1pt;vertical-align:top;padding:5pt"><p dir="ltr"><span>Mohan</span></p></td></tr></tbody></table></div></b>`,
         expect: { inOrder: ['Meeting notes', 'Attendees', 'Leela, Mohan', 'Ship v2', 'Fix login bug', 'Update docs', 'Task', 'Owner', 'Docs', 'Mohan'], absent: ['**\n', '<colgroup', '<table'], depth: 2, cells: 4 } },
 
+    // ---- A small copy from a web page ----
+    { name: 'A single copied link keeps its address', html: `<meta charset='utf-8'><a href="https://example.com/reports/q3" style="color: rgb(26, 115, 232);">Quarterly report</a>`, plain: 'Quarterly report',
+        expect: { inOrder: ['Quarterly report'], links: ['https://example.com/reports/q3'] } },
+    { name: 'A link in one styled span keeps its address', html: `<meta charset='utf-8'><span style="font-family: Arial;">Read the <a href="https://example.com/guide">setup guide</a> first.</span>`, plain: 'Read the setup guide first.',
+        expect: { inOrder: ['Read the', 'setup guide', 'first.'], links: ['https://example.com/guide'] } },
+    { name: 'A single copied email link keeps its address', html: `<meta charset='utf-8'><a href="mailto:help@example.com">Write to support</a>`, plain: 'Write to support',
+        expect: { inOrder: ['Write to support'], links: ['mailto:help@example.com'] } },
+    { name: 'A copied link whose words are its address is not written twice', html: `<meta charset='utf-8'><a href="https://example.com/files/q3_report">https://example.com/files/q3_report</a>`, plain: 'https://example.com/files/q3_report',
+        expect: { inOrder: ['https://example.com/files/q3_report'], links: ['https://example.com/files/q3_report'], absent: ['q3_report ('] } },
+    { name: 'An email link whose words are the address is not written twice', html: '<div dir="ltr"><div>Write to <a href="mailto:help@example.com">help@example.com</a> for a copy.</div><div>Thanks</div></div>',
+        expect: { inOrder: ['Write to', 'help@example.com', 'for a copy.'], links: ['mailto:help@example.com'], absent: ['help@example.com (', 'help@example.com (mailto'], skip: ['markdown'] } },
     // ---- Plain text ----
     { name: 'Plain text lines', plain: 'Ship to:\nAsha Menon\n12 Lake Road\nKochi 682001',
         expect: { inOrder: ['Ship to:', 'Asha Menon', '12 Lake Road', 'Kochi 682001'], separateLines: [['Ship to:', 'Asha Menon'], ['Asha Menon', '12 Lake Road']] } },

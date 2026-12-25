@@ -50,6 +50,7 @@ const convert = c => page.evaluate(async ({ html, plain }) => {
                 cells: view.querySelectorAll('td, th').length,
                 quote: view.querySelectorAll('blockquote, [style*="border-left"]').length > 0,
                 rows: [...view.querySelectorAll('tr')].map(tr => [...tr.cells].map(c => c.innerText.trim())),
+                links: [...view.querySelectorAll('a[href]')].map(a => a.getAttribute('href')),
             };
         } else {
             const t = formattedOutput;
@@ -61,6 +62,9 @@ const convert = c => page.evaluate(async ({ html, plain }) => {
                 cells: rows.flat().length,
                 quote: /^>/m.test(t),
                 rows,
+                // An email address written out counts as its mailto: link
+                links: [...(t.match(/(?:https?:\/\/|mailto:)[^\s)\]>]+/g) || []),
+                    ...(t.match(/(?<![\w.:/+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(e => 'mailto:' + e)],
             };
         }
     }
@@ -85,6 +89,7 @@ for (const c of CASES) {
                 else at = k + p.length;
             }
             for (const s of e.absent || []) if (o.text.includes(s)) problems.push(`${d}: shows "${s}"`);
+            for (const url of e.links || []) if (!o.links.includes(url)) problems.push(`${d}: link to ${url} lost`);
             const lines = o.text.split('\n');
             for (const [a, b] of e.separateLines || []) {
                 if (lines.some(l => l.includes(a) && l.includes(b))) problems.push(`${d}: "${a}" and "${b}" on one line`);
