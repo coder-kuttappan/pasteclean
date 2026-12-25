@@ -51,7 +51,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - Gmail wrapper cruft, and signatures if you ask
 - PDF line breaks and hyphenation artifacts
 - PDF files you open: columns, headings, lists, simple tables, and repeated headers, footers and page numbers, worked out from where each word sits on the page. Pick pages (such as 2-5) on long files
-- Broken Hindi text in PDF files (court orders above all): the old Kruti Dev and DevLys fonts, and Lohit fonts with a broken text map, rebuilt from the letter shapes; Mangal and Arial Unicode MS from Microsoft Word, rebuilt from the font tables Word embeds in the PDF (see `tools/hindi/MANGAL.md`). The PDF's own text is a click away
+- Broken Hindi text in PDF files (court orders above all): the old Kruti Dev and DevLys fonts, the Aryan2 font of Government of India budget papers, and Lohit fonts with a broken text map, rebuilt from the letter shapes; Mangal and Arial Unicode MS from Microsoft Word, rebuilt from the font tables Word embeds in the PDF (see `tools/hindi/MANGAL.md`). The PDF's own text is a click away
 - Marketing email layout tables and tracking pixels
 - Mojibake (UTF-8 decoded as Windows-1252)
 - Zero-width characters, non-breaking spaces, extra whitespace
