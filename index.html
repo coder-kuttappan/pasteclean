@@ -1199,13 +1199,18 @@ function unwrapLayoutTables(doc) {
             // Skip tables that look like actual data tables
             if (isDataTable(table)) continue;
 
-            // This is a layout table — unwrap it
+            // This is a layout table — unwrap it. Each row becomes its own
+            // block and cells in a row are kept apart by a space, so Gmail's
+            // sender line doesn't run together ("Asha TestThu 10 Decto ravi").
             const frag = doc.createDocumentFragment();
-            table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td').forEach(td => {
-                // Move each cell's children out
-                while (td.firstChild) {
-                    frag.appendChild(td.firstChild);
-                }
+            table.querySelectorAll(':scope > tbody > tr, :scope > tr').forEach(tr => {
+                const row = doc.createElement('div');
+                tr.querySelectorAll(':scope > td, :scope > th').forEach(td => {
+                    if (!td.textContent.trim() && !td.querySelector('img, hr')) return;
+                    if (row.textContent.trim()) row.appendChild(doc.createTextNode(' '));
+                    while (td.firstChild) row.appendChild(td.firstChild);
+                });
+                if (row.firstChild) frag.appendChild(row);
             });
             table.replaceWith(frag);
             unwrapped = true;
@@ -1951,7 +1956,10 @@ function hasSignificantHtml(html) {
     if (!html || !html.trim()) return false;
     // Check if the HTML has real structure beyond just a plain-text wrapper
     const tagCount = (html.match(/<(p|div|table|ul|ol|li|h[1-6]|blockquote|br|a|strong|em|b|i|span)\b/gi) || []).length;
-    return tagCount >= 3;
+    if (tagCount >= 3) return true;
+    // A link's address isn't in the plain text, so even one link is worth keeping
+    // (copying a single link from a page gives just <a href="...">words</a>)
+    return /<a\b[^>]*\bhref\s*=\s*["']?\s*(?:https?:|mailto:)/i.test(html);
 }
 
 function fixMojibake(text) {
@@ -2196,8 +2204,14 @@ function formatWhatsApp(md) {
     // otherwise take the [alt](url) part and leave a stray "!"
     text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
 
-    // Convert links: [text](url) → text (url)
-    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)');
+    // Convert links: [text](url) → text (url), or just the address when the
+    // words already are the address ("help@example.com", "https://example.com")
+    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (link, words, url, at, all) => {
+        const shown = waShow(words).replace(/\\(.)/g, '$1');
+        if (![url, url.replace(/^mailto:/i, ''), url.replace(/\/$/, '')].includes(shown)) return `${words} (${url})`;
+        // Keep the address apart from a word right after it, or it would read as part of the address
+        return /\w/.test(all[at + link.length] || '') ? shown + ' ' : shown;
+    });
 
     // Quotes: WhatsApp supports "> text" but not nesting, so flatten to one level
     text = text.replace(/^(?:>[ \t]*)+(.*)$/gm, (_, t) => t.trim() ? `> ${t}` : '');
@@ -2747,11 +2761,12 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
             throw new Error('Nothing is downloaded for a PDF');
         }
     }
+    // Before PDF.js takes the file: the embedded fonts, for Mangal's Hindi
+    const hindi = hindiReader(pdfFontStreams(data));
     const task = lib.getDocument({ data, isEvalSupported: false, disableFontFace: true, enableXfa: false, stopAtErrors: false,
         useWorkerFetch: false, BinaryDataFactory: NoDownloads,
         // Keeps each font's name and file, for rebuilding broken Hindi text
         fontExtraProperties: true });
-    const hindi = hindiReader();
     const read = async () => {
         const doc = await task.promise;
         const pages = [];
@@ -2805,27 +2820,43 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
 // BROKEN HINDI TEXT. Many Hindi PDFs (court orders above all) copy out as
 // garbage, though they print fine. Two kinds are rebuilt here:
 // - Old fonts, Kruti Dev and DevLys: the PDF stores Latin keystrokes, which
-//   are turned into Unicode Hindi.
+//   are turned into Unicode Hindi. Aryan2 (Government of India budget papers)
+//   stores pieces of letters as Latin-1 characters, rebuilt the same way.
 // - Lohit fonts whose text map is broken: each letter is named by its shape
 //   instead, from a table made from the free (OFL) Lohit fonts.
-// Other Hindi fonts (Mangal and the like) are left exactly as the PDF gives them.
+// - Mangal (and Arial Unicode MS) as Microsoft Word saves it: Word's text map
+//   gets a few letters wrong in every file, so each glyph is named from the
+//   font's own character map and joining rules embedded in the same PDF, or,
+//   for Mangal where those are missing, from a table of glyph numbers learned
+//   from public PDFs (tools/hindi/MANGAL.md). A glyph neither names keeps
+//   Word's text.
+// Other Hindi fonts are left exactly as the PDF gives them.
 // The tables are fetched from this site only when a PDF needs them.
 // ----------------------------------------------------------------------------
 
-const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys/i;
+const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys|aryan ?[23]/i;
+const HINDI_ARYAN_FONT = /aryan ?[23]/i;
 const HINDI_LOHIT_FONT = /lohit/i;
-const HINDI_OTHER_FONT = /mangal|kokila|nirmala|aparajita|utsaah|chanakya|shree|walkman|akruti|aps-?dv|noto ?(?:sans|serif) ?deva|sanskrit/i;
+// Fonts Word embeds with their own character map and joining rules; only
+// Mangal has a learned table for files that leave those out
+const HINDI_WORD_FONT = /mangal|arial ?unicode ?ms/i;
+const HINDI_OTHER_FONT = /kokila|nirmala|aparajita|utsaah|chanakya|shree|walkman|akruti|aps-?dv|noto ?(?:sans|serif) ?deva|sanskrit/i;
 // Text that is worth a closer look: Hindi letters (or the Ethiopic letters
 // that broken Lohit maps produce), or keystrokes typed for Kruti Dev
 const HINDI_HINT = /[\u0900-\u097F\u1200-\u137F]/;
 const HINDI_KRUTI_HINT = /[a-zA-Z\u00C0-\u00FF][;{\[][a-zA-Z]|[a-zA-Z]kZ\b|(?<![\w'’])(?:ds|dh|dk|gS|esa|vkSj|dks|rFkk|fd)(?![\w'’])/g;
+// Aryan2's letter pieces: a stem "É" next to another Latin-1 character
+const HINDI_ARYAN_HINT = /[\u00A0-\u00FFa-zA-Z{|]É|É[\u00C0-\u00FF]/g;
 let hindiTablesReady = null;
 
 function loadHindiTables() {
     hindiTablesReady ??= Promise.all([
         import('./lib/legacy-fonts-to-unicode-1.0.0/krutidev.js'),
         import('./lib/hindi-lohit-shapes.js'),
-    ]).then(([kruti, shapes]) => ({ kruti, shapes: shapes.default }))
+        import('./lib/hindi-mangal.js'),
+        import('./lib/hindi-mangal-glyphs.js'),
+        import('./lib/hindi-aryan2.js'),
+    ]).then(([kruti, shapes, mangal, mangalGlyphs, aryan]) => ({ kruti, shapes: shapes.default, mangal, mangalGlyphs: mangalGlyphs.default, aryan }))
         .catch(e => { hindiTablesReady = null; throw e; });
     return hindiTablesReady;
 }
@@ -3002,7 +3033,7 @@ function hindiPageGlyphs(lib, page, ops) {
             const m = mul(mul([st.size * st.hs, 0, 0, st.size, 0, st.rise], tm), st.ctm);
             const w = (g.width ?? 0) / 1000;
             out.push({ m, x: m[4], y: m[5], sz: Math.hypot(m[2], m[3]), adv: w * Math.hypot(m[0], m[1]),
-                font: st.font, ch: g.fontChar, uni: g.unicode ?? '', space: !!g.isSpace, run, k: k++ });
+                font: st.font, ch: g.fontChar, code: g.originalCharCode, uni: g.unicode ?? '', space: !!g.isSpace, run, k: k++ });
             tm = mul([1, 0, 0, 1, (w * st.size + st.cs + (g.isSpace ? st.ws : 0)) * st.hs, 0], tm);
         }
     };
@@ -3040,8 +3071,11 @@ function hindiPageGlyphs(lib, page, ops) {
 
 // Lohit draws letters in the order they are seen: put the short i (ि) after
 // its consonants and the reph (र् drawn on top) before them
-function hindiShapeWord(labels) {
+// Word's fonts (word: true) also draw a consonant's below-base forms (्र and
+// the like) and nukta as glyphs of their own, which stay with their consonant
+function hindiShapeWord(labels, { word = false } = {}) {
     const consonant = s => /^[\u0915-\u0939\u0958-\u095F]/.test(s) && !/\u094D$/.test(s);
+    const below = s => word && /^[\u094D\u093C]/.test(s) && !/\u094D$/.test(s);
     const half = s => /\u094D$/.test(s);
     const after = s => /^[\u093E-\u094C\u0901-\u0903\u093C\u0962\u0963]+$/.test(s) && s !== '\u093F';
     const a = labels.flatMap(l => l.split('|'));
@@ -3049,17 +3083,44 @@ function hindiShapeWord(labels) {
         if (a[i] !== '\u093F' && a[i] !== '\u093F\u0902') continue;
         let j = i + 1;
         while (j < a.length && half(a[j])) j++;
-        if (j < a.length && consonant(a[j])) { a.splice(j, 0, a.splice(i, 1)[0]); i = j; }
+        if (j < a.length && consonant(a[j])) {
+            while (j + 1 < a.length && below(a[j + 1])) j++;
+            a.splice(j, 0, a.splice(i, 1)[0]);
+            i = j;
+        }
     }
     for (let i = 0; i < a.length; i++) {
         if (a[i] !== '\u0930\u094D_reph') continue;
         let j = i - 1;
-        while (j >= 0 && (after(a[j]) || a[j] === '\u093F' || a[j] === '\u093F\u0902')) j--;
+        while (j >= 0 && (after(a[j]) || below(a[j]) || a[j] === '\u093F' || a[j] === '\u093F\u0902')) j--;
         if (j >= 0 && consonant(a[j])) { j--; while (j >= 0 && half(a[j])) j--; }
         a.splice(i, 1);
         a.splice(j + 1, 0, '\u0930\u094D');
     }
     return a.join('');
+}
+
+// The letters of a word's glyphs in a font Word saved. A glyph the tables
+// don't name keeps Word's text for it, which Word writes per syllable: it can
+// hold letters the next glyph names too (ष्ट् before ट्र), and Word hands the
+// short i's letter to the consonant after it and the reph's to the one
+// before, so those are read back from their neighbours
+function hindiWordLetters(gs, label) {
+    return gs.map((g, i) => {
+        const own = label(g);
+        if (own != null) return own;
+        let t = g.uni;
+        const prev = gs[i - 1], next = gs[i + 1];
+        const nextName = next ? label(next) : null, prevName = prev ? label(prev) : null;
+        if (nextName != null && t === nextName && /^\u093F/.test(next.uni)) return '\u093F';
+        if (prevName != null && t === prevName && /^\u0930\u094D/.test(prev.uni)) return '\u0930\u094D_reph';
+        if (nextName && t.length > 1) {
+            for (let k = Math.min(t.length - 1, nextName.length); k > 0; k--) {
+                if (t.endsWith(nextName.slice(0, k))) { t = t.slice(0, -k); break; }
+            }
+        }
+        return t;
+    });
 }
 
 // Signs inside a syllable in Unicode order
@@ -3069,15 +3130,74 @@ const hindiTidy = t => t.normalize('NFC')
     .replace(/\u093E\u0948|\u0948\u093E/g, '\u094C')
     .replace(/([\u0901\u0902])([\u093E-\u094C]+)/g, '$2$1');
 
+// The embedded TrueType font programs in a PDF file: every stream whose
+// dictionary has /Length1, which only font files have. Copies of the raw
+// (still compressed) streams, taken before the file goes to PDF.js, which
+// keeps the file itself. Only Mangal and Arial Unicode MS are read from them
+// (lib/hindi-mangal.js)
+function pdfFontStreams(bytes) {
+    const out = [];
+    const find = (pat, from) => {
+        for (let i = bytes.indexOf(pat.charCodeAt(0), from); i !== -1; i = bytes.indexOf(pat.charCodeAt(0), i + 1)) {
+            let k = 1;
+            while (k < pat.length && bytes[i + k] === pat.charCodeAt(k)) k++;
+            if (k === pat.length) return i;
+        }
+        return -1;
+    };
+    try {
+        for (let at = 0, k; out.length < 200 && (k = find('/Length1', at)) !== -1;) {
+            at = k + 8;
+            let open = -1;
+            for (let i = k; i > Math.max(1, k - 2000); i--) if (bytes[i] === 0x3c && bytes[i - 1] === 0x3c) { open = i - 1; break; }
+            const kw = find('stream', k);
+            if (open < 0 || kw === -1 || kw - k > 2000) continue;
+            const dict = String.fromCharCode(...bytes.subarray(open, kw));
+            let start = kw + 6;
+            if (bytes[start] === 0x0d) start++;
+            if (bytes[start] === 0x0a) start++;
+            const end = find('endstream', start);
+            if (end === -1) break;
+            let stop = end;
+            if (bytes[stop - 1] === 0x0a) stop--;
+            if (bytes[stop - 1] === 0x0d) stop--;
+            if (stop - start < 20e6) out.push({ flate: /\/FlateDecode/.test(dict), filtered: /\/Filter/.test(dict), data: bytes.slice(start, stop) });
+            at = end;
+        }
+    } catch { /* a file we can't read this way: no Mangal repair */ }
+    return out;
+}
+
 // One reader per file: it remembers each font's shapes from page to page
-function hindiReader() {
+function hindiReader(fontStreams = []) {
     const fonts = new Map();
     let oldFontSeen = false;
+    let wordFonts = null, mangalLearned = null;
+    // Names for the glyphs of a font Word saved, from the copies of the same
+    // font embedded in this file, or null if none of them is this font.
+    // `codes`: the glyph numbers it draws, which are the font's own when Word
+    // saves it
+    const wordNames = async (tables, name, codes) => {
+        wordFonts ??= tables.mangal.readEmbeddedFonts(fontStreams, HINDI_WORD_FONT).catch(() => []);
+        const family = n => n.replace(/^[A-Z]{6}\+/, '').replace(/[-,].*$/, '').replace(/\s+/g, '').toLowerCase();
+        const embedded = (await wordFonts).filter(e => family(e.family) === family(name));
+        const used = [...new Set(codes)].filter(c => c > 3);
+        if (!used.length || !embedded.some(e => used.every(c => e.drawn.has(c)))) return null;
+        const own = new Map();
+        for (const e of embedded) for (const [g, l] of e.labels) if (!own.has(g)) own.set(g, l);
+        if (!/mangal/i.test(name)) return code => own.get(code) ?? null;
+        // Mangal's learned table, only if it agrees with what this font names itself
+        mangalLearned ??= new Map(Object.entries(tables.mangalGlyphs.glyphs).map(([g, l]) => [+g, l]));
+        let agree = 0, differ = 0;
+        for (const [g, l] of own) if (mangalLearned.has(g)) mangalLearned.get(g) === l ? agree++ : differ++;
+        const learned = differ <= Math.max(1, 0.02 * (agree + differ)) ? mangalLearned : new Map();
+        return code => own.get(code) ?? learned.get(code) ?? null;
+    };
     const fontInfo = (f, shapes) => {
         if (!fonts.has(f.id)) {
             const kind = HINDI_OLD_FONT.test(f.name) ? 'old' : HINDI_LOHIT_FONT.test(f.name) ? 'lohit'
-                : HINDI_OTHER_FONT.test(f.name) ? 'other' : 'plain';
-            const info = { kind, name: f.name.replace(/^[A-Z]{6}\+/, '') };
+                : HINDI_WORD_FONT.test(f.name) ? 'word' : HINDI_OTHER_FONT.test(f.name) ? 'other' : 'plain';
+            const info = { kind, name: f.name.replace(/^[A-Z]{6}\+/, ''), aryan: HINDI_ARYAN_FONT.test(f.name) };
             if (kind === 'lohit') {
                 const keys = f.data ? hindiFontShapes(f.data) : null;
                 const cache = new Map();
@@ -3093,13 +3213,14 @@ function hindiReader() {
 
     async function repair(lib, page, view, items) {
         const text = items.map(it => it.str).join(' ');
-        if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3)) return null;
+        if (!items.length || !(oldFontSeen || HINDI_HINT.test(text) || (text.match(HINDI_KRUTI_HINT) || []).length >= 3
+            || (text.match(HINDI_ARYAN_HINT) || []).length >= 5)) return null;
         let tables;
         try { tables = await loadHindiTables(); } catch { return { found: { unloaded: true, other: [], skipped: [] } }; }
         const glyphs = hindiPageGlyphs(lib, page, await page.getOperatorList())
             .filter(g => g.font && g.sz > 0)
             .map(g => ({ ...g, info: fontInfo(g.font, tables.shapes) }));
-        const found = { old: 0, lohit: 0, unknown: 0, other: [], skipped: [] };
+        const found = { old: 0, lohit: 0, word: 0, unknown: 0, other: [], skipped: [] };
         for (const info of new Set(glyphs.map(g => g.info))) if (info.kind === 'other') found.other.push(info.name);
         // A font is rebuilt only if its text runs straight across (slanted is
         // fine) and, for Lohit, if the table knows nearly all its shapes.
@@ -3107,17 +3228,32 @@ function hindiReader() {
         const fix = new Set();
         for (const [id, info] of fonts) {
             const own = glyphs.filter(g => g.font.id === id);
-            if (!own.length || (info.kind !== 'old' && info.kind !== 'lohit')) continue;
+            if (!own.length || (info.kind !== 'old' && info.kind !== 'lohit' && info.kind !== 'word')) continue;
             if (own.some(g => Math.abs(g.m[1]) > 0.01 * g.sz || g.m[0] <= 0 || g.m[3] <= 0)) { found.skipped.push(info.name); continue; }
             // Losing text is worse than leaving it broken: if this reading of the
             // page found less of the font's text than PDF.js's own, leave it
             const solid = t => t.replace(/\s+/g, '').length;
             const ownText = items.filter(it => it.font === id).reduce((n, it) => n + solid(it.str), 0);
-            if (own.reduce((n, g) => n + solid(g.uni), 0) < 0.95 * ownText) { found.skipped.push(info.name); continue; }
+            // (for a font Word saved, the rebuilt text counts too: Word leaves some
+            // letters out of its own, and writes others twice, as in माांगों)
+            if (info.kind === 'word' && info.label === undefined) info.label = await wordNames(tables, info.name, own.map(g => g.code));
+            const enough = (text, slack = 0) => own.reduce((n, g) => n + solid(text(g)), 0) >= 0.95 * ownText - slack;
+            if (!enough(g => g.uni) && !(info.label && enough(g => (info.label(g.code) ?? g.uni).replace(/_reph|\|/g, ''), 3))) { found.skipped.push(info.name); continue; }
             if (info.kind === 'lohit') {
                 const shaped = own.map(g => info.label(g.ch)).filter(l => l !== undefined);
                 // No shapes at all (the font file isn't in the PDF, or can't be read) must not count as all known
                 if (!shaped.length || shaped.filter(l => l !== null).length < 0.9 * shaped.length) { found.skipped.push(info.name); continue; }
+            }
+            if (info.kind === 'word') {
+                const letters = own.filter(g => g.code > 3);
+                const named = letters.filter(g => info.label?.(g.code) != null);
+                if (!info.label || named.length < 0.8 * letters.length) {
+                    // Only worth a word if it holds Hindi (Word also writes digits in a plain Mangal font)
+                    if (own.some(g => HINDI_HINT.test(g.uni))) found.other.push(info.name);
+                    continue;
+                }
+                // Word's own text is right for some files: leave those alone
+                if (named.every(g => info.label(g.code).replace(/_reph|\|/g, '').normalize('NFC') === g.uni.normalize('NFC'))) continue;
             }
             fix.add(id);
             if (info.kind === 'old') oldFontSeen = true;
@@ -3136,13 +3272,26 @@ function hindiReader() {
         for (const line of lines) {
             const runX = new Map();
             for (const g of line.g) if (!runX.has(g.run) || g.x < runX.get(g.run)) runX.set(g.run, g.x);
-            const at = g => g.info.kind === 'old' ? runX.get(g.run) : g.x - (g.adv < 0.05 * g.sz ? 0.15 * g.sz : 0);
+            // Word's fonts keep the order Word draws them in too. Word sometimes
+            // draws each glyph on its own, and a sign that takes no room (a
+            // reph, ू) then stays with the glyph drawn before it
+            const anchor = new Map();
+            let before = null;
+            for (const g of [...line.g].sort((p, q) => p.run - q.run || p.k - q.k)) {
+                if (g.info.kind !== 'word') continue;
+                anchor.set(g, before && before.info === g.info && g.adv < 0.05 * g.sz ? anchor.get(before) : runX.get(g.run));
+                before = g;
+            }
+            const at = g => g.info.kind === 'lohit' ? g.x - (g.adv < 0.05 * g.sz ? 0.15 * g.sz : 0) : anchor.get(g) ?? runX.get(g.run);
+            // A glyph's letters in a font Word saved: its name, or Word's text if it has none
+            const wordText = g => g.info.label(g.code) ?? g.uni;
             line.g.sort((p, q) => at(p) - at(q) || p.run - q.run || p.k - q.k);
             // Words: split at spaces, wide gaps and changes of font
             const words = [];
             let word = null, end = null;
             for (const g of line.g) {
-                const blank = g.info.kind === 'old' ? g.uni !== '' && !g.uni.trim() : g.info.label(g.ch) === undefined;
+                const blank = g.info.kind === 'old' ? g.uni !== '' && !g.uni.trim()
+                    : g.info.kind === 'word' ? wordText(g) !== '' && !wordText(g).trim() : g.info.label(g.ch) === undefined;
                 const gap = end !== null && g.x - end > 0.22 * g.sz;
                 if (blank || gap || !word || word.info !== g.info) { if (word?.g.length) words.push(word); word = { info: g.info, g: [] }; }
                 if (!blank) word.g.push(g);
@@ -3151,10 +3300,16 @@ function hindiReader() {
             if (word?.g.length) words.push(word);
             for (const w of words) {
                 let str;
-                if (w.info.kind === 'old') {
+                if (w.info.kind === 'old' && w.info.aryan) {
+                    str = tables.aryan.toUnicode(w.g.map(g => g.uni).join(''));
+                    found.old++;
+                } else if (w.info.kind === 'old') {
                     // Word turns a straight apostrophe into a curly one, which Kruti Dev reads as another letter
                     str = tables.kruti.toUnicode(w.g.map(g => g.uni).join('').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"'));
                     found.old++;
+                } else if (w.info.kind === 'word') {
+                    str = hindiShapeWord(hindiWordLetters(w.g, g => g.info.label(g.code)), { word: true });
+                    found.word++;
                 } else {
                     // A shape the table doesn't know keeps the PDF's own letter only if
                     // that is a Hindi letter; anything else (often Ethiopic) shows as �
@@ -3175,7 +3330,19 @@ function hindiReader() {
                 out.push({ str, x, y, a, b, c, d, w: x1 - first.x, rtl: false, font: first.font.id });
             }
         }
-        return { items: [...items.filter(it => !fix.has(it.font)), ...out], found };
+        // PDF.js sometimes folds a glyph of a rebuilt font into a piece of text
+        // in another font (Word splits one word across two copies of a font):
+        // that piece keeps everything but its Hindi letters, which were rebuilt
+        const [m0, m1, m2, m3, m4, m5] = view.transform;
+        const rebuilt = glyphs.filter(g => fix.has(g.font.id) && g.info.kind === 'word').map(g => [m0 * g.x + m2 * g.y + m4, m1 * g.x + m3 * g.y + m5]);
+        const kept = items.filter(it => !fix.has(it.font)).flatMap(it => {
+            if (!rebuilt.length || !/[\u0900-\u097F]/.test(it.str)) return [it];
+            const size = Math.hypot(it.c, it.d) || Math.hypot(it.a, it.b);
+            if (!rebuilt.some(([x, y]) => Math.abs(y - it.y) < 0.5 * size && x > it.x - 0.5 && x < it.x + it.w + 0.5)) return [it];
+            const str = it.str.replace(/[\u0900-\u097F]/g, '');
+            return str.trim() ? [{ ...it, str }] : [];
+        });
+        return { items: [...kept, ...out], found };
     }
     return { repair };
 }
@@ -4057,11 +4224,12 @@ function pdfFill(file, numbers) {
 
 // What the note under the box says about Hindi text in the chosen pages
 function pdfHindiNote(found, rebuilt) {
-    const sum = found.reduce((s, f) => ({ unknown: s.unknown + (f.unknown || 0), other: [...s.other, ...f.other], skipped: [...s.skipped, ...f.skipped] }), { unknown: 0, other: [], skipped: [] });
+    const sum = found.reduce((s, f) => ({ unknown: s.unknown + (f.unknown || 0), shapes: s.shapes + (f.old || 0) + (f.lohit || 0), other: [...s.other, ...f.other], skipped: [...s.skipped, ...f.skipped] }), { unknown: 0, shapes: 0, other: [], skipped: [] });
     const notes = [];
     if (found.some(f => f.unloaded)) notes.push("This PDF has Hindi, and the Hindi repair hasn't loaded, so the text is exactly as the PDF gave it. Check your internet connection and open the file again.");
     if (rebuilt) {
-        notes.push("Its Hindi text was stored in a broken way, so I rebuilt it from the letter shapes. A few letters may still be wrong, so check names, dates and numbers against the PDF.");
+        // Word's fonts are rebuilt from their letter tables, the rest from the letters' shapes
+        notes.push(`Its Hindi text was stored in a broken way, so I rebuilt it from ${sum.shapes ? 'the letter shapes' : "the font's letter tables"}. A few letters may still be wrong, so check names, dates and numbers against the PDF.`);
         if (sum.unknown) notes.push(sum.unknown === 1 ? 'One letter I couldn\'t work out shows as �.' : `${sum.unknown} letters I couldn't work out show as �.`);
     }
     const left = [...new Set([...sum.other, ...sum.skipped])];

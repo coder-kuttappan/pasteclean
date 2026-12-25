@@ -1,7 +1,8 @@
 // Broken Hindi text in dropped PDFs. Each PDF is made on the spot, like the
 // court orders this was built for: one in the old Kruti Dev font (the PDF
-// stores Latin keystrokes), and one in Lohit with a broken text map (every
-// letter claims to be र). The Lohit font is tests/fixtures/Lohit-Marathi.ttf
+// stores Latin keystrokes), one in Lohit with a broken text map (every
+// letter claims to be र), and one in Aryan2, the old font of Government of
+// India budget papers (pieces of letters stored as Latin-1 characters). The Lohit font is tests/fixtures/Lohit-Marathi.ttf
 // (SIL Open Font License, see tests/fixtures/Lohit-OFL.txt).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,8 +51,9 @@ const WORDS = {
 };
 
 // A PDF with lines of text. A line is { y, words: [...] } in the Lohit font
-// (named `lohitName`), { y, text } in Helvetica, or { y, kruti } in a font
-// named KrutiDev010 (not embedded, so only its name and the keystrokes count)
+// (named `lohitName`), { y, text } in Helvetica, { y, kruti } in a font
+// named KrutiDev010, or { y, aryan } in one named Aryan2Normal (neither
+// embedded, so only the name and the characters count)
 // Several pages: pass an array of such line lists
 function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi', embed = true } = {}) {
     const pageLines = Array.isArray(lines[0]) ? lines : [lines];
@@ -59,6 +61,7 @@ function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi', embed = true } = {
     const add = body => objs.push(body) + 2;
     const helv = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
     const kruti = add('<< /Type /Font /Subtype /TrueType /BaseFont /KrutiDev010 /FirstChar 32 /LastChar 255 /Widths [' + Array(224).fill(500).join(' ') + '] /Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor /FontName /KrutiDev010 /Flags 32 /FontBBox [0 -250 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 >> >>');
+    const aryan = add('<< /Type /Font /Subtype /TrueType /BaseFont /CIEJDE+Aryan2Normal /FirstChar 32 /LastChar 255 /Widths [' + Array(224).fill(500).join(' ') + '] /Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor /FontName /CIEJDE+Aryan2Normal /Flags 32 /FontBBox [0 -250 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 >> >>');
     const packed = deflateSync(lohit);
     const file = add(`<< /Length ${packed.length} /Length1 ${lohit.length} /Filter /FlateDecode >>\nstream\n${packed.toString('latin1')}\nendstream`);
     const gids = [...new Set(Object.values(WORDS).flat().map(([g]) => g))];
@@ -73,11 +76,12 @@ function makePdf(lines, { lohitName = 'ABCDEF+Lohit-Marathi', embed = true } = {
     const opsOf = lines => lines.map(l => l.words
         ? `BT /F3 14 Tf 72 ${792 - l.y} Td [${l.words.map(w => '<' + WORDS[w].map(([g]) => g.toString(16).padStart(4, '0')).join('') + '>').join(' -320 ')}] TJ ET`
         : l.kruti ? `BT /F2 14 Tf 72 ${792 - l.y} Td (${esc(l.kruti)}) Tj ET`
+            : l.aryan ? `BT /F4 14 Tf 72 ${792 - l.y} Td (${esc(l.aryan)}) Tj ET`
             : `BT /F1 12 Tf 72 ${792 - l.y} Td (${esc(l.text)}) Tj ET`).join('\n');
     const kids = pageLines.map(lines => {
         const ops = opsOf(lines);
         const content = add(`<< /Length ${Buffer.byteLength(ops, 'latin1')} >>\nstream\n${ops}\nendstream`);
-        return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${helv} 0 R /F2 ${kruti} 0 R /F3 ${type0} 0 R >> >> /Contents ${content} 0 R >>`);
+        return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${helv} 0 R /F2 ${kruti} 0 R /F3 ${type0} 0 R /F4 ${aryan} 0 R >> >> /Contents ${content} 0 R >>`);
     });
     const all = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`, ...objs];
     let out = '%PDF-1.4\n';
@@ -98,7 +102,7 @@ const drop = async (pdf, name = 'order.pdf') => {
         button: document.getElementById('pdf-hindi').classList.contains('hidden') ? null : document.getElementById('pdf-hindi').textContent,
     }));
 };
-const hindiTables = () => requests.filter(u => /hindi-lohit-shapes|krutidev/.test(u));
+const hindiTables = () => requests.filter(u => /hindi-lohit-shapes|krutidev|hindi-mangal|hindi-aryan2/.test(u));
 
 test('Lohit text with a broken text map is rebuilt from the letter shapes', async () => {
     const r = await drop(makePdf([
@@ -113,7 +117,7 @@ test('Lohit text with a broken text map is rebuilt from the letter shapes', asyn
     assert.match(r.status, /rebuilt it from the letter shapes/);
     assert.match(r.status, /check names, dates and numbers against the PDF/);
     assert.equal(r.button, "Show the PDF's own text");
-    assert.equal(hindiTables().length, 2);
+    assert.equal(hindiTables().length, 5);
 });
 
 test("the PDF's own text is a click away, and back", async () => {
@@ -152,7 +156,38 @@ test('Kruti Dev keystrokes become Hindi; other text is untouched', async () => {
     assert.match(r.status, /rebuilt it from the letter shapes/);
 });
 
-test('Hindi in a font that is not rebuilt (Mangal) is left exactly as it is, and the note says so', async () => {
+test('Aryan2 budget text becomes Hindi; other text is untouched', async () => {
+    const r = await drop(makePdf([
+        { y: 80, text: 'Macro-Economic Framework Statement' },
+        { y: 120, aryan: 'ºÉ®BÉEÉ® uÉ®É |ÉºiÉÖiÉ ´ÉÉÉÌKÉBÉE ¤ÉVÉ]' },
+        { y: 150, aryan: '+ÉlÉÇ´ªÉ´ÉºlÉÉ àÉå ´ÉßÉÊr cÖ<Ç*' },
+        { y: 180, aryan: 'ÉÊ´ÉkÉÉÒªÉ ´ÉKÉÉç BÉEÉÒ iÉÖãÉxÉÉ àÉå BÉEàÉ, #ÉEàÉ¶É: 5.6 |ÉÉÊiÉ¶ÉiÉ' },
+    ]));
+    assert.match(r.input, /Macro-Economic Framework Statement/);
+    assert.match(r.input, /सरकार द्वारा प्रस्तुत वार्षिक बजट/);
+    assert.match(r.input, /अर्थव्यवस्था में वृद्धि हुई।/);
+    assert.match(r.input, /वित्तीय वर्षों की तुलना में कम, क्रमशः 5\.6 प्रतिशत/);
+    assert.doesNotMatch(r.input, /É/);
+    assert.match(r.status, /rebuilt it from the letter shapes/);
+});
+
+test('the Aryan2 table reads letters made of several pieces', async () => {
+    const words = {
+        'BÉäE': 'के', 'BÉEÉä': 'को', '+ÉÉè®': 'और', 'ºÉä': 'से', 'ÉÊãÉA': 'लिए', '´ÉKÉÇ': 'वर्ष',
+        'ÉÊ´ÉkÉÉÒªÉ': 'वित्तीय', 'ºÉÉÊ{ÉÈEMÉ': 'सर्फिंग', '<ÈvÉxÉ': 'ईंधन', 'xÉcÉÓ': 'नहीं', '´ÉMÉÉÔBÉE®hÉ': 'वर्गीकरण',
+        '¤ÉéÉËBÉEMÉ': 'बैंकिंग', '+ÉlÉÉÇiÉÂ': 'अर्थात्', '¤ÉfÃÉäkÉ®ÉÒ': 'बढ़ोत्तरी', '{ÉÚÄVÉÉÒ': 'पूँजी', '>ó{É®': 'ऊपर',
+        'jÉ@hÉ': 'ऋण', '°ô{É': 'रूप', 'âó{ÉA': 'रुपए', '+ÉÉÊvÉBÉE': 'अधिक', 'ÉÊ®BÉEÉìbÇ': 'रिकॉर्ड',
+        '={É£ÉÉäBÉDiÉÉ': 'उपभोक्ता', '®ÉK]ÅÉÒªÉ': 'राष्ट्रीय', 'ÉÎºlÉÉÊiÉ': 'स्थिति', 'ÉÊSÉÉÎÿxÉiÉ': 'चिह्नित',
+        'àÉÖpÉº{ÉEÉÒÉÊiÉ': 'मुद्रास्फीति', 'nÖ&JÉ': 'दुःख', 'ÉÊxÉàxÉÉÊãÉÉÊJÉiÉ:': 'निम्नलिखित:', '|É£ÉÉ´ÉÉÒÒ': 'प्रभावी',
+    };
+    const got = await page.evaluate(async words => {
+        const { toUnicode } = await import('./lib/hindi-aryan2.js');
+        return Object.fromEntries(Object.keys(words).map(w => [w, toUnicode(w)]));
+    }, words);
+    assert.deepEqual(got, Object.fromEntries(Object.entries(words).map(([k, v]) => [k, v.normalize('NFC')])));
+});
+
+test('Hindi in a font named Mangal whose embedded font is not Mangal is left exactly as it is, and the note says so', async () => {
     const r = await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }], { lohitName: 'ABCDEF+Mangal' }));
     assert.match(r.input, /^र+ र+$/m);
     assert.doesNotMatch(r.status, /rebuilt/);
