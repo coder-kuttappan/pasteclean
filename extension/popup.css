@@ -10,3 +10,5 @@ kbd { border: 1.5px solid #151515; padding: 0 4px; font: 12px ui-monospace, mono
     kbd { background: #2b2925; border-color: #f2efe6; }
     .small { color: #bdb6a8; }
 }
+#status { font-size: 15px; font-weight: 700; }
+#catch { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }

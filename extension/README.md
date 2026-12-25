@@ -29,12 +29,18 @@ nothing, another extension or program may have it: pick another one there.
 To update after changing the code, press the reload arrow on PasteClean's card in
 `chrome://extensions`, then reload the Gmail or Outlook tab.
 
+## Without the shortcut
+
+Copy something, click the PasteClean button, then paste with Ctrl+V (⌘V on a Mac).
+
 ## What it does, and doesn't
 
 - It works only in Gmail and Outlook on the web. Anywhere else it does nothing and
   shows a red **!** on its button.
-- It reads the clipboard only when you press the shortcut or pick the menu item.
-- It never changes your clipboard. If cleaning or pasting fails, nothing is pasted
+- It reads the clipboard only when you click its button, press the shortcut or pick
+  the menu item.
+- Clicking its button replaces your clipboard with the cleaned version, ready to
+  paste anywhere. The shortcut and menu never change your clipboard. If cleaning or pasting fails, nothing is pasted
   and your clipboard is as it was, so an ordinary Ctrl+V still works.
 - It never reads the email you're writing or replying to.
 - If cleaning would lose a number, or most of the words, it pastes nothing and says so.

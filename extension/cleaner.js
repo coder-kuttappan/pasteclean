@@ -341,13 +341,18 @@ function unwrapLayoutTables(doc) {
             // Skip tables that look like actual data tables
             if (isDataTable(table)) continue;
 
-            // This is a layout table — unwrap it
+            // This is a layout table — unwrap it. Each row becomes its own
+            // block and cells in a row are kept apart by a space, so Gmail's
+            // sender line doesn't run together ("Asha TestThu 10 Decto ravi").
             const frag = doc.createDocumentFragment();
-            table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td').forEach(td => {
-                // Move each cell's children out
-                while (td.firstChild) {
-                    frag.appendChild(td.firstChild);
-                }
+            table.querySelectorAll(':scope > tbody > tr, :scope > tr').forEach(tr => {
+                const row = doc.createElement('div');
+                tr.querySelectorAll(':scope > td, :scope > th').forEach(td => {
+                    if (!td.textContent.trim() && !td.querySelector('img, hr')) return;
+                    if (row.textContent.trim()) row.appendChild(doc.createTextNode(' '));
+                    while (td.firstChild) row.appendChild(td.firstChild);
+                });
+                if (row.firstChild) frag.appendChild(row);
             });
             table.replaceWith(frag);
             unwrapped = true;
@@ -1093,7 +1098,10 @@ function hasSignificantHtml(html) {
     if (!html || !html.trim()) return false;
     // Check if the HTML has real structure beyond just a plain-text wrapper
     const tagCount = (html.match(/<(p|div|table|ul|ol|li|h[1-6]|blockquote|br|a|strong|em|b|i|span)\b/gi) || []).length;
-    return tagCount >= 3;
+    if (tagCount >= 3) return true;
+    // A link's address isn't in the plain text, so even one link is worth keeping
+    // (copying a single link from a page gives just <a href="...">words</a>)
+    return /<a\b[^>]*\bhref\s*=\s*["']?\s*(?:https?:|mailto:)/i.test(html);
 }
 
 function fixMojibake(text) {
@@ -1338,8 +1346,14 @@ function formatWhatsApp(md) {
     // otherwise take the [alt](url) part and leave a stray "!"
     text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt ? `[Image: ${alt}]` : '');
 
-    // Convert links: [text](url) → text (url)
-    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)');
+    // Convert links: [text](url) → text (url), or just the address when the
+    // words already are the address ("help@example.com", "https://example.com")
+    text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (link, words, url, at, all) => {
+        const shown = waShow(words).replace(/\\(.)/g, '$1');
+        if (![url, url.replace(/^mailto:/i, ''), url.replace(/\/$/, '')].includes(shown)) return `${words} (${url})`;
+        // Keep the address apart from a word right after it, or it would read as part of the address
+        return /\w/.test(all[at + link.length] || '') ? shown + ' ' : shown;
+    });
 
     // Quotes: WhatsApp supports "> text" but not nesting, so flatten to one level
     text = text.replace(/^(?:>[ \t]*)+(.*)$/gm, (_, t) => t.trim() ? `> ${t}` : '');

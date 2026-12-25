@@ -4,16 +4,16 @@
 
 PasteClean collects nothing.
 
-- **What it reads:** your clipboard, once, when you press its shortcut or choose
-  **Paste cleaned** in Gmail or Outlook on the web. Nothing else, and never the email
+- **What it reads:** your clipboard, once, when you click its button, press its
+  shortcut or choose **Paste cleaned** in Gmail or Outlook on the web. Nothing else, and never the email
   you're writing.
 - **Where your text goes:** nowhere. It is cleaned inside your browser, on your
-  computer, and put where your cursor is. The extension makes no network requests at
+  computer, and put where your cursor is, or back on your clipboard. The extension makes no network requests at
   all: no servers, no AI services, no analytics, no error reporting.
 - **What it keeps:** nothing. It has no storage permission. The hidden page that
   reads the clipboard is closed after each paste.
-- **What it changes:** only the email box you pasted into. It never writes to your
-  clipboard.
+- **What it changes:** the email box you pasted into. Clicking the button replaces
+  your clipboard with the cleaned version; the shortcut and menu never change it.
 - **Sites:** it runs only in Gmail (mail.google.com) and Outlook on the web
   (outlook.office.com, outlook.office365.com, outlook.live.com,
   outlook.cloud.microsoft), and only on the tab you're using when you ask it to.

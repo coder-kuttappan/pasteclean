@@ -1,6 +1,6 @@
 // Reads the clipboard and cleans it, in a hidden page that belongs to the
-// extension. Chrome only lets an extension read the clipboard from a page like
-// this. The clipboard is read once per request, and never written.
+// extension or in its popup. The clipboard is read once per request. Only the
+// popup writes it (popup.js).
 (function () {
     const P = globalThis.PasteCleanPipeline;
 
@@ -70,7 +70,8 @@
 
     globalThis.PasteCleanOffscreen = { cleanClipboard, lostWords, shownText, MIN_KEPT };
 
-    if (globalThis.chrome?.runtime?.onMessage) {
+    // The popup loads this file too; only the hidden page answers the shortcut
+    if (globalThis.chrome?.runtime?.onMessage && location.pathname.endsWith('/offscreen.html')) {
         chrome.runtime.onMessage.addListener((msg, sender, reply) => {
             if (msg?.target !== 'pasteclean-offscreen' || sender.id !== chrome.runtime.id) return;
             try {

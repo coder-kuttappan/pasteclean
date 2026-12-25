@@ -39,8 +39,8 @@ through untouched.
 What it never does
 • It never sends your text anywhere. There's no server, no AI service and no
   analytics. Cleaning happens on your computer.
-• It never changes your clipboard. If something goes wrong, nothing is pasted and
-  an ordinary Ctrl+V still works.
+• Only clicking its button changes your clipboard, to the cleaned version. The
+  shortcut and menu never do. If something goes wrong, your clipboard is left as it was.
 • It never reads the email you're writing.
 • It never pastes something that has lost a number. If cleaning would, it stops
   and tells you.
@@ -52,8 +52,8 @@ Open source: https://github.com/coder-kuttappan/pasteclean
 
 ## Single purpose (for the review form)
 
-Paste the clipboard into Gmail or Outlook on the web with its formatting cleaned for
-that app.
+Clean the formatting of copied text so it pastes well, either directly into Gmail or
+Outlook on the web or back onto the clipboard.
 
 ## Permission justifications (for the review form)
 
@@ -61,7 +61,8 @@ that app.
   you press the shortcut or choose the menu item. No site access is requested otherwise.
 - **scripting:** to run the small script that inserts the cleaned text at the cursor,
   in the tab granted by activeTab.
-- **clipboardRead:** to read what you copied, only when you ask it to paste.
+- **clipboardRead:** to read what you copied, only when you ask it to clean or paste.
+- **clipboardWrite:** to put the cleaned text back on the clipboard when you click the button.
 - **offscreen:** Chrome allows an extension to read the clipboard only from an
   offscreen document; it is opened for one paste and closed straight after.
 - **contextMenus:** the "Paste cleaned" item, shown only in editable boxes in Gmail

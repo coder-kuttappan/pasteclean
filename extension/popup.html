@@ -8,13 +8,19 @@
 <body>
 <header><img src="icons/icon-32.png" alt="" width="24" height="24"> PasteClean</header>
 <main>
-<p>Copy something, click into an email in <b>Gmail</b> or <b>Outlook on the web</b>, then either:</p>
-<ol>
-<li>press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>, or</li>
-<li>right-click and choose <b>Paste cleaned (PasteClean)</b>.</li>
-</ol>
-<p>The junk formatting stays behind. <kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>⌘</kbd><kbd>Z</kbd> on a Mac) undoes it.</p>
-<p class="small">Your clipboard is read only when you ask, cleaned on your computer, and never changed or sent anywhere. To change the shortcut, open <b>chrome://extensions/shortcuts</b>.</p>
+<p id="status" role="status">Cleaning your clipboard…</p>
+<p class="small">You can also click into an email in <b>Gmail</b> or <b>Outlook on the web</b> and press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>, or right-click and choose <b>Paste cleaned (PasteClean)</b>. Those two leave your clipboard as it was.</p>
+<p class="small">Everything is cleaned on your computer and never sent anywhere. To change the shortcut, open <b>chrome://extensions/shortcuts</b>.</p>
 </main>
+<!-- The clipboard is pasted here, read, and cleared -->
+<div id="catch" contenteditable="true"></div>
+<script src="lib/marked-15.0.12.min.js"></script>
+<script src="lib/turndown-7.2.2.js"></script>
+<script src="lib/turndown-plugin-gfm-1.0.2.js"></script>
+<script src="cleaner.js"></script>
+<script src="pipeline.js"></script>
+<script src="offscreen.js"></script>
+<script src="sites.js"></script>
+<script src="popup.js"></script>
 </body>
 </html>

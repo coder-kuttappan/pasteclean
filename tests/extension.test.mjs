@@ -20,6 +20,17 @@ import { chromium } from 'playwright-core';
 import { HOSTILE, COPIED, GMAIL, OUTLOOK, SOURCE } from './extension-cases.mjs';
 
 const skip = !(process.env.CI || process.env.CLIPBOARD_TESTS) && 'would overwrite your clipboard';
+test('clicking the button cleans the clipboard, ready to paste', { skip }, async () => {
+    await copy('<p class="MsoNormal" style="mso-list:none"><span style="font-family:Calibri">Invoice <b>4821</b> is due</span></p><o:p></o:p>', 'Invoice 4821 is due');
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
+    await popup.waitForFunction(() => /^Cleaned/.test(document.getElementById('status').textContent));
+    await popup.close();
+    const got = await clipboard();
+    assert.match(JSON.stringify(got), /4821/);
+    assert.doesNotMatch(JSON.stringify(got), /Mso|Calibri/);
+});
+
 const UNDO = process.platform === 'darwin' ? 'Meta+Z' : 'Control+Z';
 
 let server, base, context, worker, extDir, source;
