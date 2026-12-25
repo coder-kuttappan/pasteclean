@@ -13,3 +13,5 @@ Made here, not copied:
 - `hindi-mangal.js`: reads the character map and joining rules of the Mangal and Arial Unicode MS fonts Word embeds in a dropped PDF. Loaded with `krutidev.js`.
 - `hindi-mangal-glyphs.js`: Mangal glyph numbers and the letters they stand for, made by `tools/hindi/make-mangal-table.mjs` from the tables Word embedded in 30 public PDFs (see `tools/hindi/MANGAL.md`); no font data. Loaded with `krutidev.js`.
 - `hindi-aryan2.js`: turns the Aryan2 font's Latin-1 characters into Unicode Hindi, MIT. The table was read from public budget PDFs (see `tools/hindi/ARYAN2.md`). Loaded with `krutidev.js`.
+- `malayalam-meera-shapes.js`: the shapes of the Meera font's letters, made by `tools/malayalam/make-meera-table.mjs` from the Meera fonts (SIL Open Font License 1.1, https://gitlab.com/smc/fonts/meera) and shapes learned from public PDFs (see `tools/malayalam/MEERA.md`). Loaded only when a dropped PDF has Malayalam text worth a closer look.
+- `malayalam-mltt.js`: turns the codes of the old ML-TT Malayalam fonts into Unicode; the table was read from public PDFs (see `tools/malayalam/ML-TT.md`), no font data. Loaded with `malayalam-meera-shapes.js`.
