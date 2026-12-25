@@ -102,7 +102,7 @@ const drop = async (pdf, name = 'order.pdf') => {
         button: document.getElementById('pdf-hindi').classList.contains('hidden') ? null : document.getElementById('pdf-hindi').textContent,
     }));
 };
-const hindiTables = () => requests.filter(u => /hindi-lohit-shapes|krutidev|hindi-aryan2/.test(u));
+const hindiTables = () => requests.filter(u => /hindi-lohit-shapes|krutidev|hindi-mangal|hindi-aryan2/.test(u));
 
 test('Lohit text with a broken text map is rebuilt from the letter shapes', async () => {
     const r = await drop(makePdf([
@@ -117,7 +117,7 @@ test('Lohit text with a broken text map is rebuilt from the letter shapes', asyn
     assert.match(r.status, /rebuilt it from the letter shapes/);
     assert.match(r.status, /check names, dates and numbers against the PDF/);
     assert.equal(r.button, "Show the PDF's own text");
-    assert.equal(hindiTables().length, 3);
+    assert.equal(hindiTables().length, 5);
 });
 
 test("the PDF's own text is a click away, and back", async () => {
@@ -187,7 +187,7 @@ test('the Aryan2 table reads letters made of several pieces', async () => {
     assert.deepEqual(got, Object.fromEntries(Object.entries(words).map(([k, v]) => [k, v.normalize('NFC')])));
 });
 
-test('Hindi in a font that is not rebuilt (Mangal) is left exactly as it is, and the note says so', async () => {
+test('Hindi in a font named Mangal whose embedded font is not Mangal is left exactly as it is, and the note says so', async () => {
     const r = await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }], { lohitName: 'ABCDEF+Mangal' }));
     assert.match(r.input, /^र+ र+$/m);
     assert.doesNotMatch(r.status, /rebuilt/);

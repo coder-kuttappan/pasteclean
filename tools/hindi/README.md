@@ -1,7 +1,7 @@
 # Hindi PDF repair
 
 Many Hindi PDFs, court orders above all, print fine but copy out as garbage.
-PasteClean rebuilds two kinds when a PDF is dropped (see "BROKEN HINDI TEXT"
+PasteClean rebuilds three kinds when a PDF is dropped (see "BROKEN HINDI TEXT"
 in `index.html`):
 
 - **Old fonts, Kruti Dev and DevLys.** The PDF stores the Latin keystrokes
@@ -13,7 +13,12 @@ in `index.html`):
   letters as Latin-1 characters; `lib/hindi-aryan2.js` rebuilds them. How its
   table was made, with sources and scores: `ARYAN2.md`.
 
-Other Hindi fonts, Mangal and the like, are detected and left as they are.
+- **Mangal and Arial Unicode MS from Microsoft Word.** Word's text map gets a
+  few letters wrong, so each glyph is named from the font tables Word embeds
+  in the PDF, or for Mangal from `lib/hindi-mangal-glyphs.js`. See
+  `MANGAL.md` for how that table was made and how to rebuild it.
+
+Other Hindi fonts are detected and left as they are.
 
 ## The shape table
 
