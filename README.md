@@ -17,6 +17,10 @@ Paste Clean is a smart clipboard cleaner that understands where your text came f
 
 **Your text never leaves your browser.** See [Privacy](#privacy) for how to check that yourself.
 
+## Chrome extension
+
+To clean a paste right inside Gmail or Outlook on the web, without visiting the site, there's a Chrome extension in [`extension/`](extension/). It uses the same cleaning code. It isn't in the Chrome Web Store yet: [extension/README.md](extension/README.md) says how to load it yourself.
+
 ## Privacy
 
 Most tools ask you to trust them. This one you can check.
