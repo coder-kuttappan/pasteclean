@@ -24,7 +24,13 @@ test('clicking the button cleans the clipboard, ready to paste', { skip }, async
     await copy('<p class="MsoNormal" style="mso-list:none"><span style="font-family:Calibri">Invoice <b>4821</b> is due</span></p><o:p></o:p>', 'Invoice 4821 is due');
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
-    await popup.waitForFunction(() => /^Cleaned/.test(document.getElementById('status').textContent));
+    // Polled from here: the extension's security policy blocks waitForFunction
+    let status = '';
+    for (let i = 0; i < 50 && !/^Cleaned/.test(status); i++) {
+        await popup.waitForTimeout(100);
+        status = await popup.textContent('#status');
+    }
+    assert.match(status, /^Cleaned/);
     await popup.close();
     const got = await clipboard();
     assert.match(JSON.stringify(got), /4821/);
@@ -61,7 +67,7 @@ before(async () => {
         args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
     });
     // Every request that tries to leave the browser is stopped and noted
-    await context.route(u => !u.href.startsWith(base), r => { outside.push({ url: r.request().url(), type: r.request().resourceType() }); return r.abort(); });
+    await context.route(u => !u.href.startsWith(base) && u.protocol !== 'chrome-extension:', r => { outside.push({ url: r.request().url(), type: r.request().resourceType() }); return r.abort(); });
     [worker] = context.serviceWorkers();
     worker ??= await context.waitForEvent('serviceworker');
     source = await context.newPage();
