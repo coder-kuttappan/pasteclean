@@ -1199,13 +1199,18 @@ function unwrapLayoutTables(doc) {
             // Skip tables that look like actual data tables
             if (isDataTable(table)) continue;
 
-            // This is a layout table — unwrap it
+            // This is a layout table — unwrap it. Each row becomes its own
+            // block and cells in a row are kept apart by a space, so Gmail's
+            // sender line doesn't run together ("Asha TestThu 10 Decto ravi").
             const frag = doc.createDocumentFragment();
-            table.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td').forEach(td => {
-                // Move each cell's children out
-                while (td.firstChild) {
-                    frag.appendChild(td.firstChild);
-                }
+            table.querySelectorAll(':scope > tbody > tr, :scope > tr').forEach(tr => {
+                const row = doc.createElement('div');
+                tr.querySelectorAll(':scope > td, :scope > th').forEach(td => {
+                    if (!td.textContent.trim() && !td.querySelector('img, hr')) return;
+                    if (row.textContent.trim()) row.appendChild(doc.createTextNode(' '));
+                    while (td.firstChild) row.appendChild(td.firstChild);
+                });
+                if (row.firstChild) frag.appendChild(row);
             });
             table.replaceWith(frag);
             unwrapped = true;
