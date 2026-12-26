@@ -113,7 +113,7 @@ function makePdf(lines, { font = 'own', name = 'ABCDEF+MangalTest', embed = true
 // PDF.js puts both into one piece of text when the names match.
 // `codes`: the plain font's code for each digit (by default the digit itself).
 // `letters`: Hindi in the plain font instead, as codes and the text the PDF gives each
-function makeMixedPdf(lines, { codes = null, letters = null } = {}) {
+function makeMixedPdf(lines, { codes = null, letters = null, plainName = null } = {}) {
     const ids = LETTERS.own;
     const objs = [];
     const add = body => objs.push(body) + 2;
@@ -133,12 +133,13 @@ function makeMixedPdf(lines, { codes = null, letters = null } = {}) {
     const enc = codes ? `<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [${Object.entries(codes).map(([d, c]) => `${c} /${names[d]}`).join(' ')}] >>` : '/WinAnsiEncoding';
     const cmap2 = letters && `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Plain def 1 begincodespacerange <00> <FF> endcodespacerange ${Object.keys(letters).length} beginbfchar ${Object.entries(letters).map(([c, t]) => `<${(+c).toString(16).padStart(2, '0')}> <${utf16(t)}>`).join(' ')} endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`;
     const toUnicode2 = letters && add(`<< /Length ${Buffer.byteLength(cmap2, 'latin1')} >>\nstream\n${cmap2}\nendstream`);
-    const plain = add(`<< /Type /Font /Subtype /TrueType /BaseFont /${name} /FirstChar 0 /LastChar 127 /Widths [${Array(128).fill(500).join(' ')}] /Encoding ${enc} /FontDescriptor ${desc} 0 R ${letters ? `/ToUnicode ${toUnicode2} 0 R` : ''} >>`);
-    const piece = p => p.codes ? `/F3 14 Tf <${p.codes.map(c => c.toString(16).padStart(2, '0')).join('')}> Tj`
+    const plain = add(`<< /Type /Font /Subtype /TrueType /BaseFont /${plainName || name} /FirstChar 0 /LastChar 127 /Widths [${Array(128).fill(500).join(' ')}] /Encoding ${enc} /FontDescriptor ${desc} 0 R ${letters ? `/ToUnicode ${toUnicode2} 0 R` : ''} >>`);
+    // `at`: place a piece at this x, as Word does piece by piece
+    const piece = (p, i) => (p.at === undefined ? '' : `ET BT 1 0 0 1 ${p.at} ${700 - 30 * i} Tm `) + (p.codes ? `/F3 14 Tf <${p.codes.map(c => c.toString(16).padStart(2, '0')).join('')}> Tj`
         : p.digits === undefined
         ? `/F2 14 Tf <${p.words.map(w => WORDS[w].map(x => hex(ids[x])).join('')).join(hex(ids[' ']))}${p.space ? hex(ids[' ']) : ''}> Tj`
-        : `/F3 14 Tf <${[...p.digits].map(d => (codes ? codes[d] : d.charCodeAt(0)).toString(16).padStart(2, '0')).join('')}> Tj`;
-    const ops = lines.map((l, i) => `BT 72 ${700 - 30 * i} Td ${l.map(piece).join(' ')} ET`).join('\n');
+        : `/F3 14 Tf <${[...p.digits].map(d => (codes ? codes[d] : d.charCodeAt(0)).toString(16).padStart(2, '0')).join('')}> Tj`);
+    const ops = lines.map((l, i) => `BT 72 ${700 - 30 * i} Td ${l.map(p => piece(p, i)).join(' ')} ET`).join('\n');
     const content = add(`<< /Length ${Buffer.byteLength(ops, 'latin1')} >>\nstream\n${ops}\nendstream`);
     const pg = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 ${type0} 0 R /F3 ${plain} 0 R >> >> /Contents ${content} 0 R >>`);
     const all = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pg} 0 R] /Count 1 >>`, ...objs];
@@ -236,6 +237,13 @@ test("digits in Word's plain Mangal are never read as glyph numbers", async () =
     const r = await drop(makeMixedPdf([[{ words: ['मंत्रालय', 'वास्तविक'], space: true }, { digits: '19' }, { words: ['पूंजी'] }]], { codes: { 1: 10, 9: 12 } }));
     assert.match(r.input, /मंत्रालय वास्तविक 19पूंजी/);
     assert.doesNotMatch(r.input, /कत/);
+});
+
+test("a plain Mangal piece that stretches across rebuilt words is put back in order", async () => {
+    // As in "(अमोल)": the brackets and spaces are in the plain copy, under
+    // another subset name, and PDF.js joins them around the word
+    const r = await drop(makeMixedPdf([[{ codes: [40] }, { words: ['मंत्रालय'], at: 79 }, { codes: [41], at: 114 }, { codes: [32], at: 121 }]], { plainName: 'BCDEF+MangalTest' }));
+    assert.match(r.input, /\( ?मंत्रालय ?\)/);
 });
 
 test("Hindi in Word's plain Mangal is left as the PDF gives it, and the note says so", async () => {
