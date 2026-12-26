@@ -113,7 +113,8 @@ Sakal: `index.html` uses it only for fonts named Mangal, and a test checks
 that a Sakal font with no tables of its own is left as the PDF gives it.
 
 Checked on Dec 26, 2026 on 38 GRs with Sakal (8 from the language survey, 30
-others from the site's listing pages, dated 2023 to 2026), one or two pages
+others from the site's listing pages, dated 2023 to 2026, listed in
+`sakal-sources.tsv`), one or two pages
 each, against OCR (tesseract `mar`) of the page pictures: the share of OCR
 words found in the copied text went from a median of 45% (17-72%) to 86%
 (60-100%), over 43 pages. Part of the gap is OCR noise and Devanagari digits,
