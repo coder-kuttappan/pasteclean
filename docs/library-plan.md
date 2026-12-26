@@ -87,7 +87,7 @@ for `marked` and `turndown`. Nothing is edited in two places.
 | `malayalam-mltt.js` | code table read from public PSC PDFs | repo MIT | fine; no font data |
 | `hindi-lohit-shapes.js` | outline hashes from the Lohit fonts | from OFL 1.1 fonts | **decision**: ship under OFL 1.1 with Lohit's notice, or argue hashes aren't font software |
 | `malayalam-meera-shapes.js` | outline hashes from Meera, plus shapes learned from PDFs | from OFL 1.1 (or GPL 3+ with font exception) | **decision**: as for Lohit |
-| `hindi-mangal-glyphs.js` | Mangal glyph numbers and letters, learned from the tables Word embeds in 30 public PDFs; no outlines | repo MIT | **decision**: Mangal is Microsoft's font. The table holds no font data, only which number stands for which letter, but you may want a lawyer's view before publishing it on npm |
+| `hindi-mangal-glyphs.js` | Mangal glyph numbers and letters, learned from the tables Word embeds in 30 public PDFs; no outlines | repo MIT | **decision**: Mangal is Microsoft's font. The table holds no font data, only which number stands for which letter; to be settled before it goes on npm |
 | `hindi-mangal.js` | reads the tables embedded in the dropped PDF | written here | fine |
 | test fonts | stand-ins of boxes; `Meera-test.ttf` cut from Meera; `Lohit-Marathi.ttf` | OFL for the Meera and Lohit ones | fine in the repo; leave them out of the npm package |
 
@@ -103,12 +103,12 @@ All three are free on npm:
    an unrelated package.
 3. `akshara-fix`: friendly, but says less.
 
-I'd take `indic-pdf-repair`, published as `@coder-kuttappan/indic-pdf-repair`
-if you'd rather keep it under the account's scope.
+Suggested: `indic-pdf-repair`, or `@coder-kuttappan/indic-pdf-repair` to keep it
+under the account's scope.
 
 ## Order of work
 
-1. Merge PR #24 first, so the package starts from the fixed reader.
+1. Start from `main` with PR #24 merged, so the package has the fixed reader.
 2. New repository `coder-kuttappan/indic-pdf-repair` (MIT, plus OFL notices),
    with the code moved as-is and the tests moved over. One API change: readers
    take a PDF.js page and return `{ items, original, found }`.
@@ -116,17 +116,19 @@ if you'd rather keep it under the account's scope.
    page's own tests must pass unchanged. Then delete the old sections.
 4. A README with a before-and-after demo that points to PasteClean, plus the
    provenance notes.
-5. Publish 0.1.0 on npm; the posts that point to it, each with your yes.
-6. Later: the gaps this test found (Kokila from Word; Mangal printed through
+5. Before publishing, benchmark on a held-out list of PDFs that were never used
+   for fixes, and compare with other tools. Files used for fixing are no longer a
+   fair test.
+6. Publish 0.1.0 on npm.
+7. Later: the gaps this test found (Kokila from Word; Mangal printed through
    Acrobat Distiller; Walkman-Chanakya; Kruti Dev under hidden font names;
    FML-TT; Rachana; MANDARAM; text drawn turned 90°).
 
-## Decisions for you
+## Open decisions
 
 - The package name, and whether it sits under the `@coder-kuttappan` scope.
-- Lohit and Meera shape tables: ship under OFL 1.1 with notices (my
-  suggestion), or leave them out of the first release.
+- Lohit and Meera shape tables: ship under OFL 1.1 with notices (suggested), or leave them out of the first release.
 - Mangal glyph table: publish it, or keep Mangal repair in PasteClean only until
-  you've had advice.
-- A separate repository (my suggestion) or a folder inside PasteClean.
+  that is settled.
+- A separate repository (suggested) or a folder inside PasteClean.
 - Whether the Node helper `repairText` belongs in 0.1.0 or waits.
