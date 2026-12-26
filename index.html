@@ -2824,7 +2824,8 @@ async function readPdfPages(data, onPage, limitMs = pdfTimeLimit, stop = {}) {
 //   stores pieces of letters as Latin-1 characters, rebuilt the same way.
 // - Lohit fonts whose text map is broken: each letter is named by its shape
 //   instead, from a table made from the free (OFL) Lohit fonts.
-// - Mangal (and Arial Unicode MS) as Microsoft Word saves it: Word's text map
+// - Mangal (and Arial Unicode MS, and Sakal, the Marathi font of Maharashtra
+//   government resolutions) as Microsoft Word saves it: Word's text map
 //   gets a few letters wrong in every file, so each glyph is named from the
 //   font's own character map and joining rules embedded in the same PDF, or,
 //   for Mangal where those are missing, from a table of glyph numbers learned
@@ -2838,8 +2839,9 @@ const HINDI_OLD_FONT = /kruti ?dev|devlys|dev ?lys|aryan ?[23]/i;
 const HINDI_ARYAN_FONT = /aryan ?[23]/i;
 const HINDI_LOHIT_FONT = /lohit/i;
 // Fonts Word embeds with their own character map and joining rules; only
-// Mangal has a learned table for files that leave those out
-const HINDI_WORD_FONT = /mangal|arial ?unicode ?ms/i;
+// Mangal has a learned table for files that leave those out. Sakal's glyph
+// numbers are not Mangal's, so it is read only from its own tables
+const HINDI_WORD_FONT = /mangal|arial ?unicode ?ms|sakal/i;
 const HINDI_OTHER_FONT = /kokila|nirmala|aparajita|utsaah|chanakya|shree|walkman|akruti|aps-?dv|noto ?(?:sans|serif) ?deva|sanskrit/i;
 // Text that is worth a closer look: Hindi letters (or the Ethiopic letters
 // that broken Lohit maps produce), or keystrokes typed for Kruti Dev
@@ -3133,7 +3135,7 @@ const hindiTidy = t => t.normalize('NFC')
 // The embedded TrueType font programs in a PDF file: every stream whose
 // dictionary has /Length1, which only font files have. Copies of the raw
 // (still compressed) streams, taken before the file goes to PDF.js, which
-// keeps the file itself. Only Mangal and Arial Unicode MS are read from them
+// keeps the file itself. Only Mangal, Arial Unicode MS and Sakal are read from them
 // (lib/hindi-mangal.js)
 function pdfFontStreams(bytes) {
     const out = [];

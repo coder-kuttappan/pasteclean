@@ -18,6 +18,10 @@ before(async () => {
         own: await readFile(new URL('fixtures/mangal-test-own.ttf', import.meta.url)),
         bare: await readFile(new URL('fixtures/mangal-test-bare.ttf', import.meta.url)),
     };
+    // The same stand-ins named as Sakal, the Marathi font of Maharashtra
+    // government resolutions (Word embeds it the way it embeds Mangal)
+    fonts.sakal = renamed(fonts.own, 'Mangal Test', 'Sakal  Test');
+    fonts.sakalBare = renamed(fonts.bare, 'Mangal Test', 'Sakal  Test');
     server = createServer(async (req, res) => {
         const path = req.url.split('?')[0].slice(1) || 'index.html';
         try {
@@ -43,11 +47,21 @@ beforeEach(async () => {
 
 // Each word's glyphs in the order Word draws them: the short i before its
 // consonant, the reph after it. Glyph numbers for each stand-in font
+// A copy of a font with its family name changed (to a name of the same length)
+function renamed(bytes, from, to) {
+    const out = Buffer.from(bytes);
+    for (const [f, t] of [[Buffer.from(from, 'latin1'), Buffer.from(to, 'latin1')], [Buffer.from(from, 'utf16le').swap16(), Buffer.from(to, 'utf16le').swap16()]])
+        for (let i = out.indexOf(f); i !== -1; i = out.indexOf(f, i + 1)) t.copy(out, i);
+    return out;
+}
+
 const LETTERS = {
     own: { ' ': 3, 'क': 10, 'ज': 11, 'त': 12, 'प': 13, 'म': 14, 'य': 15, 'ल': 17, 'व': 18, 'ा': 20, 'ि': 21, 'ी': 22, 'ू': 23, 'ं': 25, 'स्': 26, 'त्र': 27, 'reph': 28 },
     // The glyph numbers Mangal uses (lib/hindi-mangal-glyphs.js)
     bare: { ' ': 3, 'क': 128, 'ज': 135, 'त': 143, 'प': 148, 'म': 152, 'य': 153, 'ल': 155, 'व': 157, 'ा': 545, 'ि': 467, 'ी': 551, 'ू': 471, 'ं': 562, 'स्': 232, 'त्र': 287, 'reph': 91 },
 };
+LETTERS.sakal = LETTERS.own;
+LETTERS.sakalBare = LETTERS.bare;
 const WORDS = {
     'मंत्रालय': ['म', 'ं', 'त्र', 'ा', 'ल', 'य'],
     'वास्तविक': ['व', 'ा', 'स्', 'त', 'ि', 'व', 'क'],
@@ -160,6 +174,24 @@ test("Mangal from Word is rebuilt from the font's own tables in the PDF", async 
     assert.match(r.status, /rebuilt it from the font's letter tables/);
     assert.match(r.status, /check names, dates and numbers against the PDF/);
     assert.equal(r.button, "Show the PDF's own text");
+});
+
+test("Sakal from Word is rebuilt from the font's own tables in the PDF", async () => {
+    const r = await drop(makePdf(LINES, { font: 'sakal', name: 'ABCDEF+SakalTest' }));
+    assert.match(r.input, /मंत्रालय वास्तविक/);
+    assert.match(r.input, /पूंजी कार्य/);
+    assert.doesNotMatch(r.input, /ऱ/);
+    assert.match(r.status, /rebuilt it from the font's letter tables/);
+    assert.equal(r.button, "Show the PDF's own text");
+});
+
+test("Sakal is never read with Mangal's learned glyph numbers", async () => {
+    // Sakal's glyph numbers are not Mangal's: a Sakal font with no tables of
+    // its own keeps the PDF's text, even when its numbers happen to fit the table
+    const r = await drop(makePdf(LINES, { font: 'sakalBare', name: 'ABCDEF+SakalTest' }));
+    assert.match(r.input, /ऱ/);
+    assert.doesNotMatch(r.input, /मंत्रालय/);
+    assert.doesNotMatch(r.status, /rebuilt/);
 });
 
 test("Word's own text is a click away", async () => {
