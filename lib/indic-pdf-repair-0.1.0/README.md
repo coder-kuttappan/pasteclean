@@ -45,20 +45,25 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.mjs',
 async function readPdf(file) {
     const data = new Uint8Array(await file.arrayBuffer());
     const repair = openRepair(pdfjs, data); // before getDocument, which empties `data`
-    const doc = await pdfjs.getDocument({ data, fontExtraProperties: true }).promise;
-    const pages = [];
-    for (let n = 1; n <= doc.numPages; n++) {
-        const { items, found } = await repair.page(await doc.getPage(n));
-        pages.push({ text: itemsToText(items), found });
+    const task = pdfjs.getDocument({ data, fontExtraProperties: true });
+    try {
+        const doc = await task.promise;
+        const pages = [];
+        for (let n = 1; n <= doc.numPages; n++) {
+            const { items, found } = await repair.page(await doc.getPage(n));
+            pages.push({ text: itemsToText(items), found });
+        }
+        return pages;
+    } finally {
+        await task.destroy();
     }
-    return pages;
 }
 ```
 
 Two things matter here:
 
 - **Call `openRepair` before `getDocument`.** PDF.js takes the bytes away, and the repair needs to read the fonts in them first.
-- **Pass `fontExtraProperties: true`.** Without it PDF.js drops the font details the repair works from.
+- **Pass `fontExtraProperties: true`.** Without it PDF.js drops the font details the repair works from, and `page()` throws an error on a page that needs repair.
 
 ## API
 
@@ -70,13 +75,14 @@ Two things matter here:
 - `original`: the same list exactly as the PDF gave it.
 - `found.rebuilt`: `['Hindi']`, `['Malayalam']`, both, or empty.
 - `found.left`: fonts it recognised as a problem and could not rebuild, such as `['Kokila']`. Their text is unchanged.
+- `found.unloaded`: `['Hindi']`, `['Malayalam']` or both if their tables couldn't be loaded, for instance offline. That language was not repaired.
 - `found.hindi` and `found.malayalam`: counts of what was rebuilt, or `null`. `unknown` counts letters it couldn't work out, which show as `�`.
 
 **`pageItems(pdfjs, page)`** gives a page's items without repairing them. To clean them up first, change them and pass them in: `repair.page(page, { items })`.
 
 **`itemsToText(items)`** joins items into plain text, a line at a time.
 
-**`repairText(pdfjs, bytes)`** opens the PDF, repairs every page and returns `[{ number, text, found }]`.
+**`repairText(pdfjs, bytes)`** opens the PDF, repairs every page and returns `[{ number, text, found }]`. It has no password option: for a locked PDF, open it yourself and use `openRepair`.
 
 ## What it covers
 
@@ -89,13 +95,13 @@ Two things matter here:
 | Malayalam | Meera, saved by LibreOffice | From the shape of each letter |
 | Malayalam | ML-TT fonts (ML-Revathi, ML-Indulekha and others) | From the keystrokes the PDF stores |
 
-**Not covered:** Kokila, Walkman-Chanakya, Mangal printed through Acrobat Distiller or CorelDRAW, Kruti Dev under a hidden font name, Rachana, FML-TT, ML-KV, MANDARAM, AnjaliOldLipi, text drawn sideways, and every other language. Text in fonts it can't rebuild is left as the PDF gave it.
+**Not covered:** Kokila, Walkman-Chanakya, Mangal printed through Acrobat Distiller or CorelDRAW, Kruti Dev under a hidden font name, Rachana, FML-TT, ML-KV, MANDARAM, AnjaliOldLipi, text drawn sideways, Mangal and Sakal from Word in encrypted PDFs (even ones that open without a password), and every other language. Text in fonts it can't rebuild is left as the PDF gave it.
 
 Old fonts such as Kruti Dev store plain Latin letters, so a page with only a few words of them may not be recognised.
 
 **A few letters can still be wrong.** Check names, dates and numbers against the PDF. The notes below give measured results and known gaps for each font.
 
-Tested with PDF.js 6.5.438.
+Tested with PDF.js 6.5.438 in Node and Chrome. Firefox and Safari haven't been tried. On pages that set their own unit size (`UserUnit`), `w` is not scaled, so `itemsToText` can add spaces.
 
 ## Where the tables come from
 
@@ -115,10 +121,10 @@ None of them holds a font or a letter outline. They load only when a PDF needs t
 
 Mangal is Microsoft's font. If the table of its glyph numbers ever has to go:
 
-1. Delete `src/tables/hindi-mangal-glyphs.js`. Nothing else needs to change.
+1. Replace everything in `src/tables/hindi-mangal-glyphs.js` with `export default { glyphs: {} };`. Nothing else needs to change. (Deleting the file also works in Node and in browsers, but bundlers such as webpack stop when a file is missing.)
 2. Release a new version and deprecate the old ones on npm.
 
-Mangal is then rebuilt only where the PDF carries the font's own tables. Where it doesn't, the text is left as it was, or a few letters stay as Word wrote them. The tests check that everything else works without the file.
+Mangal is then rebuilt only where the PDF carries the font's own tables. Where it doesn't, the text is left as it was, or a few letters stay as Word wrote them. The tests check that everything else works both ways.
 
 ## Working on it
 
