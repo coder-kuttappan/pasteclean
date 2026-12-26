@@ -93,6 +93,49 @@ function makePdf(lines, { font = 'own', name = 'ABCDEF+MangalTest', embed = true
     return Buffer.from(out, 'latin1');
 }
 
+// Word writes digits in a second, plain copy of Mangal: a simple TrueType font
+// under the same name, whose codes are characters, not glyph numbers. A line
+// is a list of pieces: words in the Identity font, or digits in the plain one.
+// PDF.js puts both into one piece of text when the names match.
+// `codes`: the plain font's code for each digit (by default the digit itself).
+// `letters`: Hindi in the plain font instead, as codes and the text the PDF gives each
+function makeMixedPdf(lines, { codes = null, letters = null } = {}) {
+    const ids = LETTERS.own;
+    const objs = [];
+    const add = body => objs.push(body) + 2;
+    const packed = deflateSync(fonts.own);
+    const file = add(`<< /Length ${packed.length} /Length1 ${fonts.own.length} /Filter /FlateDecode >>\nstream\n${packed.toString('latin1')}\nendstream`);
+    const hex = n => n.toString(16).padStart(4, '0').toUpperCase();
+    const utf16 = t => [...t].map(ch => hex(ch.codePointAt(0))).join('');
+    const map = Object.entries(ids).map(([l, g]) => `<${hex(g)}> <${utf16(WORD_TEXT[l] || (l === 'reph' ? 'र्' : l))}>`);
+    const cmap = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Word def 1 begincodespacerange <0000> <FFFF> endcodespacerange ${map.length} beginbfchar ${map.join(' ')} endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`;
+    const toUnicode = add(`<< /Length ${Buffer.byteLength(cmap, 'latin1')} >>\nstream\n${cmap}\nendstream`);
+    const name = 'ABCDEF+MangalTest';
+    const desc = add(`<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [-300 -300 1000 1000] /ItalicAngle 0 /Ascent 900 /Descent -300 /CapHeight 600 /StemV 80 /FontFile2 ${file} 0 R >>`);
+    const widths = Object.entries(ids).map(([l, g]) => `${g} [${l === ' ' ? 250 : ZERO.has(l) ? 0 : 500}]`).join(' ');
+    const cid = add(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc} 0 R /CIDToGIDMap /Identity /DW 0 /W [${widths}] >>`);
+    const type0 = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${toUnicode} 0 R >>`);
+    const names = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+    const enc = codes ? `<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [${Object.entries(codes).map(([d, c]) => `${c} /${names[d]}`).join(' ')}] >>` : '/WinAnsiEncoding';
+    const cmap2 = letters && `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Plain def 1 begincodespacerange <00> <FF> endcodespacerange ${Object.keys(letters).length} beginbfchar ${Object.entries(letters).map(([c, t]) => `<${(+c).toString(16).padStart(2, '0')}> <${utf16(t)}>`).join(' ')} endbfchar endcmap CMapName currentdict /CMap defineresource pop end end`;
+    const toUnicode2 = letters && add(`<< /Length ${Buffer.byteLength(cmap2, 'latin1')} >>\nstream\n${cmap2}\nendstream`);
+    const plain = add(`<< /Type /Font /Subtype /TrueType /BaseFont /${name} /FirstChar 0 /LastChar 127 /Widths [${Array(128).fill(500).join(' ')}] /Encoding ${enc} /FontDescriptor ${desc} 0 R ${letters ? `/ToUnicode ${toUnicode2} 0 R` : ''} >>`);
+    const piece = p => p.codes ? `/F3 14 Tf <${p.codes.map(c => c.toString(16).padStart(2, '0')).join('')}> Tj`
+        : p.digits === undefined
+        ? `/F2 14 Tf <${p.words.map(w => WORDS[w].map(x => hex(ids[x])).join('')).join(hex(ids[' ']))}${p.space ? hex(ids[' ']) : ''}> Tj`
+        : `/F3 14 Tf <${[...p.digits].map(d => (codes ? codes[d] : d.charCodeAt(0)).toString(16).padStart(2, '0')).join('')}> Tj`;
+    const ops = lines.map((l, i) => `BT 72 ${700 - 30 * i} Td ${l.map(piece).join(' ')} ET`).join('\n');
+    const content = add(`<< /Length ${Buffer.byteLength(ops, 'latin1')} >>\nstream\n${ops}\nendstream`);
+    const pg = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F2 ${type0} 0 R /F3 ${plain} 0 R >> >> /Contents ${content} 0 R >>`);
+    const all = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pg} 0 R] /Count 1 >>`, ...objs];
+    let out = '%PDF-1.4\n';
+    const offsets = all.map((body, i) => { const at = Buffer.byteLength(out, 'latin1'); out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+    const xref = Buffer.byteLength(out, 'latin1');
+    out += `xref\n0 ${all.length + 1}\n0000000000 65535 f \n` + offsets.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+    out += `trailer\n<< /Size ${all.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(out, 'latin1');
+}
+
 const drop = async (pdf, name = 'budget.pdf') => {
     await page.setInputFiles('#pdf-file', { name, mimeType: 'application/pdf', buffer: pdf });
     await page.waitForFunction(() => /^(Read |This PDF|I couldn|That isn)/.test(document.getElementById('pdf-status').textContent));
@@ -145,6 +188,28 @@ test('Mangal without its font in the PDF is left as the PDF gives it, and the no
     const r = await drop(makePdf(LINES, { embed: false }));
     assert.match(r.input, /ऱ/);
     assert.doesNotMatch(r.status, /rebuilt/);
+    assert.match(r.status, /Hindi in the MangalTest font is exactly as the PDF gave it/);
+    assert.equal(r.button, null);
+});
+
+test("digits in Word's plain Mangal stay when PDF.js puts them in a rebuilt piece of text", async () => {
+    // As in a report heading "मार्च 2024 को": "202" is in the plain font, then "4" in the Identity one
+    const r = await drop(makeMixedPdf([[{ words: ['मंत्रालय'], space: true }, { digits: '2019' }, { words: ['कार्य'] }]]));
+    assert.match(r.input, /मंत्रालय 2019कार्य/);
+    assert.equal(r.button, "Show the PDF's own text");
+});
+
+test("digits in Word's plain Mangal are never read as glyph numbers", async () => {
+    // Codes that happen to be glyph numbers of the Identity font (क and त here)
+    const r = await drop(makeMixedPdf([[{ words: ['मंत्रालय', 'वास्तविक'], space: true }, { digits: '19' }, { words: ['पूंजी'] }]], { codes: { 1: 10, 9: 12 } }));
+    assert.match(r.input, /मंत्रालय वास्तविक 19पूंजी/);
+    assert.doesNotMatch(r.input, /कत/);
+});
+
+test("Hindi in Word's plain Mangal is left as the PDF gives it, and the note says so", async () => {
+    // Codes 10, 12 and 13 are also glyph numbers of the Identity font: they must not be read as them
+    const r = await drop(makeMixedPdf([[{ codes: [10, 12, 13] }]], { letters: { 10: 'न', 12: 'म', 13: 'क' } }));
+    assert.match(r.input, /नमक/);
     assert.match(r.status, /Hindi in the MangalTest font is exactly as the PDF gave it/);
     assert.equal(r.button, null);
 });
