@@ -13,7 +13,7 @@ in `index.html`):
   letters as Latin-1 characters; `lib/hindi-aryan2.js` rebuilds them. How its
   table was made, with sources and scores: `ARYAN2.md`.
 
-- **Mangal and Arial Unicode MS from Microsoft Word.** Word's text map gets a
+- **Mangal, Arial Unicode MS and Sakal from Microsoft Word.** Word's text map gets a
   few letters wrong, so each glyph is named from the font tables Word embeds
   in the PDF, or for Mangal from `lib/hindi-mangal-glyphs.js`. See
   `MANGAL.md` for how that table was made and how to rebuild it.
