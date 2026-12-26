@@ -122,10 +122,10 @@ which Word's text gives as ASCII digits (the repair keeps those).
 
 Known gaps, seen on the same GRs:
 
-- In 26 of the 38 GRs, about 2.6% of lines (107 of 4,191) come out with a
-  passage twice over: its punctuation and digits first, then its letters
-  run together without spaces, as in `क्र. संकीर्ण 8226/..469 (..1903860)/..4प्र.क्र.469`.
-  These are mostly header lines (the GR number) and bold passages.
+- Fixed since: digits, punctuation and spaces from Word's plain copy of the
+  font, which PDF.js joins into one piece stretching across words, came out
+  ahead of those words. Such a piece is now put back glyph by glyph. (It looked
+  like doubled text.) Checked on 3 of the 38 GRs.
 - On the last page of 7 GRs, the text of the visible digital signature is
   mixed into the lines it covers.
 - Rare letter errors: a short i after a half letter (`आर्िथक`, 55 in 55,000

@@ -3293,6 +3293,15 @@ function hindiReader(fontStreams = []) {
         // glyph drawn on top of a rebuilt one isn't kept again
         const twice = g => glyphs.some(h => fix.has(h.font.id) && h.uni === g.uni && Math.abs(h.x - g.x) < 0.2 * g.sz && Math.abs(h.y - g.y) < 0.2 * g.sz);
         const strays = new Set([...fix].flatMap(folded).filter(g => !fix.has(g.font.id) && !twice(g)));
+        // PDF.js also joins that plain copy's digits, punctuation and spaces into
+        // one piece that stretches across rebuilt words ("5.  , : /"): the words
+        // would all come after it. Such a piece is put back glyph by glyph
+        const rebuiltAt = glyphs.filter(g => fix.has(g.font.id) && g.info.kind === 'word' && g.uni.trim()).map(onPage);
+        const spans = new Set(items.filter(it => glyphs.some(g => g.font.id === it.font && g.info.kind === 'wordplain')
+            && rebuiltAt.some(pos => covers(it, pos) && covers({ ...it, w: it.w - 2 }, pos))));
+        for (const g of glyphs) {
+            if (g.info.kind === 'wordplain' && [...spans].some(it => it.font === g.font.id && covers(it, onPage(g))) && !twice(g)) strays.add(g);
+        }
         const lines = [];
         for (const g of glyphs.filter(g => fix.has(g.font.id) || strays.has(g)).sort((p, q) => q.y - p.y || p.x - q.x)) {
             const line = lines.find(l => Math.abs(l.y - g.y) < 0.35 * Math.max(l.sz, g.sz));
@@ -3366,7 +3375,7 @@ function hindiReader(fontStreams = []) {
         // in another font (Word splits one word across two copies of a font):
         // that piece keeps everything but its Hindi letters, which were rebuilt
         const rebuilt = glyphs.filter(g => fix.has(g.font.id) && g.info.kind === 'word').map(onPage);
-        const kept = items.filter(it => !fix.has(it.font)).flatMap(it => {
+        const kept = items.filter(it => !fix.has(it.font) && !spans.has(it)).flatMap(it => {
             if (!rebuilt.length || !/[\u0900-\u097F]/.test(it.str)) return [it];
             if (!rebuilt.some(pos => covers(it, pos))) return [it];
             const str = it.str.replace(/[\u0900-\u097F]/g, '');
