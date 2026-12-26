@@ -1,6 +1,6 @@
 # Plan: the Hindi and Malayalam PDF repair as a library
 
-A plan only; no code moves yet, and the API below is a proposal. It covers what PasteClean does today (`main`
+Done on 26 December 2026: the code is in https://github.com/coder-kuttappan/indic-pdf-repair, whose README has the API as built (`openRepair` must come before `getDocument`, unlike the example below). What follows is the plan as written. It covers what PasteClean does today (`main`
 at 317ffbd, plus PR #24).
 
 ## What it takes in and gives back
