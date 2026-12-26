@@ -88,14 +88,14 @@ Two things matter here:
 
 | Language | Fonts | How the text is rebuilt |
 |---|---|---|
-| Hindi | Kruti Dev, DevLys | From the keystrokes the PDF stores |
+| Hindi | Kruti Dev, DevLys, and fonts typed the same way under other names (known by whether they make common Hindi words) | From the keystrokes the PDF stores |
 | Hindi | Aryan2 (Government of India budget papers) | From the letter pieces the PDF stores |
 | Hindi | Lohit with a broken text map | From the shape of each letter |
 | Hindi, Marathi | Mangal, Arial Unicode MS and Sakal, saved by Microsoft Word | From the font's own tables inside the PDF, or for Mangal from a table of glyph numbers |
 | Malayalam | Meera, saved by LibreOffice | From the shape of each letter |
 | Malayalam | ML-TT fonts (ML-Revathi, ML-Indulekha and others) | From the keystrokes the PDF stores |
 
-**Not covered:** Kokila, Walkman-Chanakya, Mangal printed through Acrobat Distiller or CorelDRAW, Kruti Dev under a hidden font name, Rachana, FML-TT, ML-KV, MANDARAM, AnjaliOldLipi, text drawn sideways, Mangal and Sakal from Word in encrypted PDFs (even ones that open without a password), and every other language. Text in fonts it can't rebuild is left as the PDF gave it.
+**Not covered:** Kokila, Walkman-Chanakya, Mangal printed through Acrobat Distiller or CorelDRAW, Rachana, FML-TT, ML-KV, MANDARAM, AnjaliOldLipi, text drawn sideways, Mangal and Sakal from Word in encrypted PDFs (even ones that open without a password), and every other language. Text in fonts it can't rebuild is left as the PDF gave it.
 
 Old fonts such as Kruti Dev store plain Latin letters, so a page with only a few words of them may not be recognised.
 
@@ -112,6 +112,7 @@ Tested with PDF.js 6.5.438 in Node and Chrome. Firefox and Safari haven't been t
 | `tables/malayalam-meera-shapes.js` | Hashes of the letter shapes in the [Meera](https://gitlab.com/smc/fonts/meera) fonts, plus shapes learned from public PDFs ([notes](tools/malayalam/MEERA.md)) | [OFL 1.1](licenses/Meera-LICENSE.txt) |
 | `tables/hindi-aryan2.js` | Read from public budget PDFs ([notes](tools/hindi/ARYAN2.md)) | MIT |
 | `tables/malayalam-mltt.js` | Read from public PSC bulletins ([notes](tools/malayalam/ML-TT.md)) | MIT |
+| `tables/hindi-words.js` | 1,800 common Hindi words, counted in public government PDFs | MIT |
 | `tables/hindi-mangal.js` | Code that reads the tables Word embeds in the PDF | MIT |
 | `tables/hindi-mangal-glyphs.js` | Mangal glyph numbers and their letters, learned from 30 public PDFs ([notes](tools/hindi/MANGAL.md)). No letter shapes or font data | MIT |
 
