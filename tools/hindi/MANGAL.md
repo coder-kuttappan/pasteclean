@@ -1,4 +1,4 @@
-# Mangal (and Arial Unicode MS) from Microsoft Word
+# Mangal (and Arial Unicode MS, and Sakal) from Microsoft Word
 
 This note records how PasteClean repairs Hindi in PDFs that Microsoft Word
 saved in the Mangal font, and where the one table it ships for this came from.
@@ -13,7 +13,9 @@ letter to the consonant after it and the reph's (र् on top) to the consonant
 before it. The PDF prints correctly; copied text does not.
 
 Word does the same with Arial Unicode MS, which Government of India budget
-documents use for their tables.
+documents use for their tables, and with Sakal (embedded as "Sakal Marathi"),
+the Marathi font of Maharashtra government resolutions (GRs). See "Sakal"
+below.
 
 ## How the repair works
 
@@ -95,3 +97,40 @@ made by rules that depend on the letters around them.
 
 The unit tests use two stand-in fonts made of plain boxes
 (`tests/fixtures/make-mangal-test-fonts.py`), not Mangal.
+
+## Sakal
+
+Maharashtra government resolutions (gr.maharashtra.gov.in) are Word 2013
+files in Sakal. Word embeds Sakal exactly as it embeds Mangal (Identity-H,
+glyph numbers as codes, the same broken text map), and always with its own
+`cmap` and `GSUB` in the 38 GRs checked, so Sakal is repaired from those
+tables only.
+
+Sakal's glyph numbers are not Mangal's: of the glyph numbers both name, 6 to 9
+agree and 231 to 435 differ in every GR checked (Mangal's 11 is `)`,
+Sakal's is `(`, and so on). So the learned Mangal table is never used for
+Sakal: `index.html` uses it only for fonts named Mangal, and a test checks
+that a Sakal font with no tables of its own is left as the PDF gives it.
+
+Checked on Dec 26, 2026 on 38 GRs with Sakal (8 from the language survey, 30
+others from the site's listing pages, dated 2023 to 2026, listed in
+`sakal-sources.tsv`), one or two pages
+each, against OCR (tesseract `mar`) of the page pictures: the share of OCR
+words found in the copied text went from a median of 45% (17-72%) to 86%
+(60-100%), over 43 pages. Part of the gap is OCR noise and Devanagari digits,
+which Word's text gives as ASCII digits (the repair keeps those).
+
+Known gaps, seen on the same GRs:
+
+- In 26 of the 38 GRs, about 2.6% of lines (107 of 4,191) come out with a
+  passage twice over: its punctuation and digits first, then its letters
+  run together without spaces, as in `क्र. संकीर्ण 8226/..469 (..1903860)/..4प्र.क्र.469`.
+  These are mostly header lines (the GR number) and bold passages.
+- On the last page of 7 GRs, the text of the visible digital signature is
+  mixed into the lines it covers.
+- Rare letter errors: a short i after a half letter (`आर्िथक`, 55 in 55,000
+  words) and ऱ्य (`वारकयायांच्या`).
+
+Hindi and Marathi files without Sakal (5 CAG Hindi reports, 4 CAG Marathi
+reports in Word's Mangal, 2 GRs in DVOT-SurekhMR) give exactly the same text
+as before the change.
