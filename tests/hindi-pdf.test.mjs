@@ -171,22 +171,6 @@ test('Aryan2 budget text becomes Hindi; other text is untouched', async () => {
     assert.match(r.status, /rebuilt it from the letter shapes/);
 });
 
-test('the Aryan2 table reads letters made of several pieces', async () => {
-    const words = {
-        'BÉäE': 'के', 'BÉEÉä': 'को', '+ÉÉè®': 'और', 'ºÉä': 'से', 'ÉÊãÉA': 'लिए', '´ÉKÉÇ': 'वर्ष',
-        'ÉÊ´ÉkÉÉÒªÉ': 'वित्तीय', 'ºÉÉÊ{ÉÈEMÉ': 'सर्फिंग', '<ÈvÉxÉ': 'ईंधन', 'xÉcÉÓ': 'नहीं', '´ÉMÉÉÔBÉE®hÉ': 'वर्गीकरण',
-        '¤ÉéÉËBÉEMÉ': 'बैंकिंग', '+ÉlÉÉÇiÉÂ': 'अर्थात्', '¤ÉfÃÉäkÉ®ÉÒ': 'बढ़ोत्तरी', '{ÉÚÄVÉÉÒ': 'पूँजी', '>ó{É®': 'ऊपर',
-        'jÉ@hÉ': 'ऋण', '°ô{É': 'रूप', 'âó{ÉA': 'रुपए', '+ÉÉÊvÉBÉE': 'अधिक', 'ÉÊ®BÉEÉìbÇ': 'रिकॉर्ड',
-        '={É£ÉÉäBÉDiÉÉ': 'उपभोक्ता', '®ÉK]ÅÉÒªÉ': 'राष्ट्रीय', 'ÉÎºlÉÉÊiÉ': 'स्थिति', 'ÉÊSÉÉÎÿxÉiÉ': 'चिह्नित',
-        'àÉÖpÉº{ÉEÉÒÉÊiÉ': 'मुद्रास्फीति', 'nÖ&JÉ': 'दुःख', 'ÉÊxÉàxÉÉÊãÉÉÊJÉiÉ:': 'निम्नलिखित:', '|É£ÉÉ´ÉÉÒÒ': 'प्रभावी',
-    };
-    const got = await page.evaluate(async words => {
-        const { toUnicode } = await import('./lib/hindi-aryan2.js');
-        return Object.fromEntries(Object.keys(words).map(w => [w, toUnicode(w)]));
-    }, words);
-    assert.deepEqual(got, Object.fromEntries(Object.entries(words).map(([k, v]) => [k, v.normalize('NFC')])));
-});
-
 test('Hindi in a font named Mangal whose embedded font is not Mangal is left exactly as it is, and the note says so', async () => {
     const r = await drop(makePdf([{ y: 120, words: ['विधि', 'न्यायालय'] }], { lohitName: 'ABCDEF+Mangal' }));
     assert.match(r.input, /^र+ र+$/m);
@@ -201,16 +185,6 @@ test('a PDF with no Hindi never fetches the Hindi tables, and has no switch', as
     assert.equal(r.status, 'Read order.pdf.');
     assert.equal(r.button, null);
     assert.deepEqual(hindiTables(), []);
-});
-
-test('the Hindi shape keys find every glyph of the test font in the table', async () => {
-    const missing = await page.evaluate(async b64 => {
-        const { default: shapes } = await import('./lib/hindi-lohit-shapes.js');
-        const font = hindiFontShapes(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
-        return [113, 103, 231, 89, 270, 97, 112, 100, 96, 236, 106, 115, 90, 58, 107, 125, 73, 114, 71, 242, 55, 78, 306]
-            .filter(g => shapes[font.keyOfGlyph(g)] === undefined);
-    }, lohit.toString('base64'));
-    assert.deepEqual(missing, []);
 });
 
 test('picking pages keeps the Hindi note and whichever text the person chose', async () => {

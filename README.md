@@ -73,7 +73,7 @@ Found a hole in any of this? Please [open an issue](https://github.com/coder-kut
 - [Turndown](https://github.com/mixmark-io/turndown) — HTML to Markdown
 - [turndown-plugin-gfm](https://github.com/mixmark-io/turndown/tree/master/packages/turndown-plugin-gfm) — GFM table support
 - [PDF.js](https://github.com/mozilla/pdf.js) — reads PDF files you open, in the browser; only downloaded when someone opens one
-- [legacy-fonts-to-unicode](https://github.com/osamamumtaz01/legacy-fonts-to-unicode) — turns Kruti Dev keystrokes into Hindi; only downloaded when a PDF needs it
+- [indic-pdf-repair](https://github.com/coder-kuttappan/indic-pdf-repair) — rebuilds broken Hindi and Malayalam text in PDFs; made for PasteClean, and only downloaded when someone opens a PDF. It includes [legacy-fonts-to-unicode](https://github.com/osamamumtaz01/legacy-fonts-to-unicode) for Kruti Dev
 
 ## License
 

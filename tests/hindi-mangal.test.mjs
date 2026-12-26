@@ -57,7 +57,7 @@ function renamed(bytes, from, to) {
 
 const LETTERS = {
     own: { ' ': 3, 'क': 10, 'ज': 11, 'त': 12, 'प': 13, 'म': 14, 'य': 15, 'ल': 17, 'व': 18, 'ा': 20, 'ि': 21, 'ी': 22, 'ू': 23, 'ं': 25, 'स्': 26, 'त्र': 27, 'reph': 28 },
-    // The glyph numbers Mangal uses (lib/hindi-mangal-glyphs.js)
+    // The glyph numbers Mangal uses (hindi-mangal-glyphs.js in lib/indic-pdf-repair)
     bare: { ' ': 3, 'क': 128, 'ज': 135, 'त': 143, 'प': 148, 'म': 152, 'य': 153, 'ल': 155, 'व': 157, 'ा': 545, 'ि': 467, 'ी': 551, 'ू': 471, 'ं': 562, 'स्': 232, 'त्र': 287, 'reph': 91 },
 };
 LETTERS.sakal = LETTERS.own;

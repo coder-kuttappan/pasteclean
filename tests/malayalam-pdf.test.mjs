@@ -191,15 +191,6 @@ test('an English PDF with hyphens never fetches the Malayalam tables, and has no
     assert.deepEqual(malayalamTables(), []);
 });
 
-test('the Malayalam shape keys find every glyph of the test font in the table', async () => {
-    const missing = await page.evaluate(async ([b64, gids]) => {
-        const { default: shapes } = await import('./lib/malayalam-meera-shapes.js');
-        const font = hindiFontShapes(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
-        return gids.filter(g => shapes[font.keyOfGlyph(g)] === undefined);
-    }, [meera.toString('base64'), [...new Set(Object.values(WORDS).flat().map(([g]) => g))]]);
-    assert.deepEqual(missing, []);
-});
-
 test('picking pages keeps the Malayalam note on the pages that have it', async () => {
     await drop(makePdf([
         [{ y: 80, text: 'Page one in English only' }],

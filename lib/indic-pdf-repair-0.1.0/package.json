@@ -1,0 +1,17 @@
+{
+  "name": "indic-pdf-repair",
+  "version": "0.1.0",
+  "description": "Repair broken Hindi and Malayalam text from PDFs, in the browser and in Node, with PDF.js",
+  "keywords": ["pdf", "hindi", "malayalam", "marathi", "devanagari", "unicode", "kruti-dev", "mangal", "pdfjs", "text-extraction"],
+  "license": "MIT AND OFL-1.1",
+  "author": "Coder Kuttappan",
+  "repository": { "type": "git", "url": "git+https://github.com/coder-kuttappan/indic-pdf-repair.git" },
+  "type": "module",
+  "exports": "./src/index.js",
+  "files": ["src", "licenses", "LICENSE", "README.md"],
+  "sideEffects": false,
+  "engines": { "node": ">=22.13" },
+  "scripts": { "test": "node --test tests/*.test.mjs" },
+  "peerDependencies": { "pdfjs-dist": "^6.5.438" },
+  "devDependencies": { "opentype.js": "^2.0.0", "pdfjs-dist": "6.5.438", "playwright-core": "1.66.1" }
+}

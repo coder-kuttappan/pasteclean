@@ -5,7 +5,7 @@
 # - mangal-test-own.ttf: carries its own character map and joining rules
 #   (GSUB), with glyph numbers unlike Mangal's, as most Word PDFs do.
 # - mangal-test-bare.ttf: no character map or rules, 886 glyphs, letters at
-#   the glyph numbers in lib/hindi-mangal-glyphs.js, as some Word PDFs do.
+#   the glyph numbers in hindi-mangal-glyphs.js (in indic-pdf-repair), as some Word PDFs do.
 from pathlib import Path
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
